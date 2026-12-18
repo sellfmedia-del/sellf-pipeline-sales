@@ -17,16 +17,16 @@
         <div><dt>Sürüm</dt><dd>—</dd></div>
       </dl>
       <button type="button" class="btn offer-view" hidden>Kaydedilen teklifi gör</button>
-      <button type="button" class="btn offer-publish" hidden>Taslağı yayınla</button>
-      <button type="button" class="btn offer-prices" hidden>Fiyatları güncelle</button>
+      <button type="button" class="btn offer-publish" data-pipeline-edit hidden>Taslağı yayınla</button>
+      <button type="button" class="btn offer-prices" data-pipeline-edit hidden>Fiyatları güncelle</button>
       <p class="offer-status" role="status" aria-live="polite"></p>
-      <button type="button" class="btn btn-primary offer-create"
+      <button type="button" class="btn btn-primary offer-create" data-pipeline-edit
         aria-describedby="offer-availability">Teklif Oluştur</button>
-      <label class="offer-bhs-selection" hidden>Kayıtlı BHS analizleri
+      <label class="offer-bhs-selection" data-pipeline-edit hidden>Kayıtlı BHS analizleri
         <select class="offer-bhs-select" aria-label="Kayıtlı BHS analizleri"></select>
       </label>
-      <button type="button" class="btn offer-bhs-use" hidden>Kayıtlı BHS’yi kullan</button>
-      <p class="offer-help" id="offer-availability">Marka bilgilerini ve ihtiyaçları kontrol ederek başla.</p>`;
+      <button type="button" class="btn offer-bhs-use" data-pipeline-edit hidden>Kayıtlı BHS’yi kullan</button>
+      <p class="offer-help" data-pipeline-edit id="offer-availability">Marka bilgilerini ve ihtiyaçları kontrol ederek başla.</p>`;
     const rows=container.querySelectorAll('.offer-details dd');
     const status=container.querySelector('.offer-status'),publishButton=container.querySelector('.offer-publish');
     let latest=null,selectedId=null,loadEpoch=0,variantsReady=false;

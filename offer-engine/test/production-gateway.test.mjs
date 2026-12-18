@@ -5,12 +5,12 @@ import {createProductionGateway} from '../../supabase/functions/pipeline-offer-s
 import {runtimeStore,offersEnabled,authorizeProduction} from '../src/runtime.mjs';
 import {createLedger,budgetFor} from '../src/budget/ledger.mjs';
 const owner='33565c0c-67ea-4435-9df8-6814035dfd11',other='c96b0083-7180-4c2d-bded-a4b1a83dd500',key='k'.repeat(43),jwt='real-pipeline-session-jwt';
-function setup({preview=false,owns=true,offers=[],savedBhs=[],userId=owner,anonymous=false}={}){
+function setup({preview=false,owns=true,offers=[],savedBhs=[],userId=owner,anonymous=false,readOnly=false}={}){
  const calls=[];
  const gateway=createProductionGateway({env:n=>({SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'server-only',SUPABASE_ANON_KEY:'public'})[n],fetchImpl:async(url,init)=>{
   calls.push({url,init});let value;
   if(url.includes('gateway_config'))value=[{key_hash:createHash('sha256').update(key).digest('hex')}];
-  else if(url.endsWith('/auth/v1/user')){assert.equal(init.headers.Authorization,'Bearer '+jwt);assert.equal(init.headers.apikey,'public');value={id:userId,is_anonymous:anonymous,app_metadata:preview?{pipeline_offer_preview:true}:{}};}
+  else if(url.endsWith('/auth/v1/user')){assert.equal(init.headers.Authorization,'Bearer '+jwt);assert.equal(init.headers.apikey,'public');value={id:userId,is_anonymous:anonymous,app_metadata:{...(preview?{pipeline_offer_preview:true}:{}),...(readOnly?{pipeline_read_only:true}:{})}};}
   else if(url.includes('/rest/v1/leads?'))value=[{id:'lead-1',space_id:'space-1'}];
   else if(url.includes('/rest/v1/spaces?')){assert.ok(!url.includes('user_id='));value=owns?[{id:'space-1'}]:[];}
   else if(url.includes('/rpc/'))value={id:'offer',version:1};
@@ -115,4 +115,20 @@ test('anonymous and synthetic-preview users remain blocked from team offers',asy
   assert.equal((await request({action:'list',jwt,leadId:'lead-1'})).status,422);
   assert.ok(calls.every(c=>!c.url.includes('pipeline_offer_versions')));
  }
+});
+
+test('a Pipeline viewer can read existing offers and BHS and cannot start work or write',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',leadId='lead-1',spaceId='space-1',reportId='a'.repeat(64);
+ const {request,calls}=setup({readOnly:true,offers:[{id,lead_id:leadId,space_id:spaceId}],savedBhs:[{id:reportId}]});
+ for(const action of ['list','catalog','detail','price_history','saved_bhs_list','saved_bhs_detail']){
+  const res=await request({action,jwt,leadId,spaceId,id:action.startsWith('saved_bhs')?reportId:id});
+  assert.equal(res.status,200,JSON.stringify(await res.json()));
+ }
+ for(const action of ['authorize','budget','draft_budget','bhs_job_enqueue','bhs_job_cancel','save','save_variant','publish','prices','saved_bhs_save']){
+  const operation={action,jwt,id,leadId,spaceId,op:'begin'};
+  const res=await request(operation);
+  assert.equal(res.status,403,action);
+  assert.equal((await res.json()).code,'pipeline_read_only',action);
+ }
+ assert.ok(calls.every(call=>call.init.method==='GET'));
 });

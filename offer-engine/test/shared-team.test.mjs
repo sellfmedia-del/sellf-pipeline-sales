@@ -65,6 +65,15 @@ test('PostgreSQL: shared team reads/publishes/updates/reuses offers, preserves e
 test('CRM saves preserve space creator and all other card state',async()=>{
  const html=await readFile(new URL('../../index.html',import.meta.url),'utf8'),source=html.slice(html.indexOf('async function save(){'),html.indexOf('// --- SUPABASE VERİ ÇEKME ---'));
  const calls=[],state={spaces:{s:{id:'s',userId:users[0],name:'Sales',color:'blue',createdAt:1}},columns:{s:[{id:'col',title:'Won',dot:'green'}]},leads:{s:[{id:'lead',colId:'col',name:'Contact',company:'Company',value:'150000',notes:'Notes',docUrl:'https://example.invalid',lastContact:123,contacts:[{name:'Name'}],timeline:[{type:'Meeting'}]}]}};
- const context={db:state,localStorage:{setItem(){}},console,supabaseClient:{auth:{getUser:async()=>({data:{user:{id:users[1]}}})},from:table=>({upsert:async rows=>{calls.push({table,rows});return {};}})}};
- vm.runInNewContext(source,context);await context.save();assert.equal(calls[0].rows[0].user_id,users[0]);assert.equal(calls[2].rows[0].notes,'Notes');assert.equal(calls[2].rows[0].value,'150000');assert.deepEqual(calls[2].rows[0].contacts,state.leads.s[0].contacts);assert.deepEqual(calls[2].rows[0].timeline,state.leads.s[0].timeline);
+ const localWrites=[];
+ const context={pipelineReadOnly:false,db:state,localStorage:{setItem:(...args)=>localWrites.push(args)},console,supabaseClient:{auth:{getUser:async()=>({data:{user:{id:users[1]}}})},from:table=>({upsert:async rows=>{calls.push({table,rows});return {};}})}};
+ vm.runInNewContext(source,context);
+ context.pipelineReadOnly=true;
+ await context.save();
+ assert.deepEqual(calls,[],'a viewer must not write to the CRM');
+ assert.deepEqual(localWrites,[],'a viewer must not cache edits');
+ context.pipelineReadOnly=false;
+ await context.save();
+ assert.equal(calls.length,3);
+ assert.equal(calls[0].rows[0].user_id,users[0]);assert.equal(calls[2].rows[0].notes,'Notes');assert.equal(calls[2].rows[0].value,'150000');assert.deepEqual(calls[2].rows[0].contacts,state.leads.s[0].contacts);assert.deepEqual(calls[2].rows[0].timeline,state.leads.s[0].timeline);
 });

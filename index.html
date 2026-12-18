@@ -54,6 +54,9 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 
 /* CRM ANA KAPSAYICI */
 #crm-view { display: none; }
+[data-pipeline-read-only] [data-pipeline-edit] { display: none !important; }
+#pipeline-read-only-label { display: none; }
+[data-pipeline-read-only] #pipeline-read-only-label { display: inline; }
 
 /* SIDEBAR */
 .app{display:flex;height:100vh;overflow:hidden}
@@ -237,20 +240,20 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 </div>
 
 <!-- 2. CRM ANA EKRANI -->
-<div id="crm-view">
+<div id="crm-view" data-pipeline-read-only>
   <div class="app">
     <!-- SIDEBAR -->
     <div class="sidebar">
       <div class="sidebar-logo"><span>P</span> Pipeline CRM</div>
-      <a href="/travis.html" class="sidebar-space" style="text-decoration:none;color:var(--text);margin-top:12px;font-weight:600"><span class="sp-name">✦ Travis · Intent Motoru</span><span>↗</span></a>
+      <a href="/travis.html" class="sidebar-space" data-pipeline-edit style="text-decoration:none;color:var(--text);margin-top:12px;font-weight:600"><span class="sp-name">✦ Travis · Intent Motoru</span><span>↗</span></a>
       <!-- YENİ: SPACE DÜZENLEME İKONU EKLENDİ -->
       <div class="sidebar-section" style="display:flex; justify-content:space-between; align-items:center;">
         <span>SPACES</span>
-        <span onclick="manageSpaces()" style="cursor:pointer; font-size:14px; opacity:0.6;" title="Spaceleri Düzenle">⚙️</span>
+        <span data-pipeline-edit onclick="manageSpaces()" style="cursor:pointer; font-size:14px; opacity:0.6;" title="Spaceleri Düzenle">⚙️</span>
       </div>
       <div id="space-list"></div>
       <div id="space-form-wrap"></div>
-      <button class="add-space-btn" onclick="showSpaceForm()">+ Yeni space ekle</button>
+      <button class="add-space-btn" data-pipeline-edit onclick="showSpaceForm()">+ Yeni space ekle</button>
       <div class="sidebar-bottom">Supabase · bulut depolama</div>
     </div>
 
@@ -259,9 +262,10 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
       <div class="topbar">
         <span class="topbar-title" id="topbar-title">—</span>
         <span class="topbar-badge" id="topbar-badge"></span>
+        <span class="topbar-badge" id="pipeline-read-only-label">Salt okunur</span>
         <div class="topbar-actions">
-          <button class="btn" onclick="manageColumns()">Sütunları düzenle</button>
-          <button class="btn btn-primary" onclick="openAddLead()">+ Lead ekle</button>
+          <button class="btn" data-pipeline-edit onclick="manageColumns()">Sütunları düzenle</button>
+          <button class="btn btn-primary" data-pipeline-edit onclick="openAddLead()">+ Lead ekle</button>
           <button class="btn" onclick="handleLogout()" style="color: var(--red); border-color: var(--red);">Çıkış</button>
         </div>
       </div>
@@ -354,6 +358,8 @@ function toggleAuth(type) {
 function showAuth() {
   document.getElementById('auth-view').style.display = 'flex';
   document.getElementById('crm-view').style.display = 'none';
+  document.getElementById('crm-view').setAttribute('data-pipeline-read-only', '');
+  pipelineReadOnly = true;
 }
 
 async function showCRM() {
@@ -409,9 +415,11 @@ let activeSpaceId = null;
 let openLeadId = null;
 let dragId = null;
 let confirmCb = null;
+let pipelineReadOnly = true;
 
 // --- SUPABASE VERİ KAYDETME ---
 async function save(){
+  if (pipelineReadOnly) return;
   localStorage.setItem('crm_db_v2', JSON.stringify(db));
 
   const { data: { user } } = await supabaseClient.auth.getUser();
@@ -452,6 +460,8 @@ async function save(){
 async function load(){
   const { data: { user } } = await supabaseClient.auth.getUser();
   if (!user) return;
+  pipelineReadOnly = user.app_metadata?.pipeline_read_only === true;
+  document.getElementById('crm-view').toggleAttribute('data-pipeline-read-only', pipelineReadOnly);
 
   const { data: sps, error: fetchError } = await supabaseClient.from('spaces').select('*');
   if (fetchError) {
@@ -476,7 +486,7 @@ async function load(){
     }));
     activeSpaceId = Object.keys(db.spaces)[0];
     renderAll();
-  } else {
+  } else if (!pipelineReadOnly) {
     const sid = uid();
     db.spaces[sid]={id:sid,name:'Genel Marka',color:DOTS[0],createdAt:Date.now()};
     db.columns[sid]=[
@@ -487,6 +497,9 @@ async function load(){
     db.leads[sid]=[];
     activeSpaceId=sid;
     await save();
+    renderAll();
+  } else {
+    activeSpaceId = null;
     renderAll();
   }
 }
@@ -575,7 +588,7 @@ function renderBoard(){
         <span class="col-count">${colLeads.length}</span>
       </div>
       <div class="col-cards" id="cards-${col.id}"></div>
-      <button class="add-card" onclick="openAddLead('${col.id}')">+ Lead ekle</button>`;
+      <button class="add-card" data-pipeline-edit onclick="openAddLead('${col.id}')">+ Lead ekle</button>`;
     board.appendChild(el);
 
     const cardsEl=document.getElementById('cards-'+col.id);
@@ -583,7 +596,7 @@ function renderBoard(){
     cardsEl.addEventListener('dragleave',()=>cardsEl.classList.remove('drop-zone'));
     cardsEl.addEventListener('drop',e=>{
       e.preventDefault();cardsEl.classList.remove('drop-zone');
-      if(!dragId)return;
+      if(pipelineReadOnly||!dragId)return;
       const lead=getLeads().find(l=>l.id===dragId);
       if(lead){lead.colId=col.id;lead.lastContact=Date.now();save();renderAll();}
       dragId=null;
@@ -591,7 +604,7 @@ function renderBoard(){
 
     colLeads.forEach(lead=>{
       const card=document.createElement('div');
-      card.className='card';card.dataset.id=lead.id;card.draggable=true;
+      card.className='card';card.dataset.id=lead.id;card.draggable=!pipelineReadOnly;
       card.innerHTML=`
         <div class="card-header">
           <div>
@@ -661,7 +674,7 @@ function renderModal(){
         <div class="contact-role">${c.role||''}</div>
         <div class="contact-email">${c.email||''}</div>
       </div>
-      <button class="contact-del" onclick="deleteContact(${i})" title="Sil">×</button>
+      <button class="contact-del" data-pipeline-edit onclick="deleteContact(${i})" title="Sil">×</button>
     </div>`).join('');
 
   const tlHtml=(lead.timeline||[]).slice().reverse().map((t,i)=>{
@@ -678,8 +691,8 @@ function renderModal(){
 
   const docSection=lead.docUrl
     ? `<a href="${lead.docUrl}" target="_blank" class="doc-link">🔗 ${lead.docUrl.slice(0,38)}${lead.docUrl.length>38?'…':''}</a>
-       <input class="doc-link-input" type="url" placeholder="URL güncelle" value="${lead.docUrl}" onchange="updateDocUrl(this.value)">`
-    : `<input class="doc-link-input" type="url" placeholder="https://..." onchange="updateDocUrl(this.value)" value="">`;
+       <input class="doc-link-input" data-pipeline-edit type="url" placeholder="URL güncelle" value="${lead.docUrl}" onchange="updateDocUrl(this.value)">`
+    : `<span class="sidebar-val"${pipelineReadOnly?'':' hidden'}>—</span><input class="doc-link-input" data-pipeline-edit type="url" placeholder="https://..." onchange="updateDocUrl(this.value)" value="">`;
 
   modal.innerHTML=`
     <div class="modal-head">
@@ -694,11 +707,11 @@ function renderModal(){
       <div class="modal-left">
         <div class="sec-label">Contactlar</div>
         ${contactsHtml||'<div style="font-size:11px;color:var(--text3);margin-bottom:10px">Henüz contact yok</div>'}
-        <button class="btn" style="font-size:11px;margin-bottom:16px" onclick="showAddContact()">+ Contact ekle</button>
+        <button class="btn" data-pipeline-edit style="font-size:11px;margin-bottom:16px" onclick="showAddContact()">+ Contact ekle</button>
         <div id="contact-form-slot"></div>
 
         <div class="sec-label" style="margin-top:4px">Görüşme Geçmişi</div>
-        <button class="btn" style="font-size:11px;margin-bottom:12px" onclick="showAddInteraction()">+ Görüşme ekle</button>
+        <button class="btn" data-pipeline-edit style="font-size:11px;margin-bottom:12px" onclick="showAddInteraction()">+ Görüşme ekle</button>
         <div id="interaction-form-slot"></div>
         <div class="tl-wrap">
           <div class="tl-axis"></div>
@@ -712,13 +725,13 @@ function renderModal(){
         </div>
         <div class="sidebar-field">
           <div class="sidebar-key">Değer</div>
-          <input class="sidebar-select" type="text" value="${lead.value||''}" placeholder="₺0" onchange="updateField('value',this.value)">
+          <input class="sidebar-select" type="text" value="${lead.value||''}" placeholder="₺0" ${pipelineReadOnly?'readonly':'onchange="updateField(\'value\',this.value)"'}>
         </div>
         <div class="sidebar-field">
           <div class="sidebar-key">Son temas</div>
           <div class="sidebar-val">${lead.lastContact?timeAgo(lead.lastContact):'—'}</div>
         </div>
-        <div class="sidebar-field">
+        <div class="sidebar-field" data-pipeline-edit>
           <div class="sidebar-key">Sütunu taşı</div>
           <select class="sidebar-select" onchange="moveLead(this.value)">
             ${cols.map(c=>`<option value="${c.id}"${c.id===lead.colId?' selected':''}>${c.title}</option>`).join('')}
@@ -730,13 +743,13 @@ function renderModal(){
         </div>
         <div class="sidebar-field" style="margin-top:6px">
           <div class="sidebar-key">Not</div>
-          <textarea class="sidebar-select" style="height:72px;resize:vertical" placeholder="Genel not..." onchange="updateField('notes',this.value)">${lead.notes||''}</textarea>
+          <textarea class="sidebar-select" style="height:72px;resize:vertical" placeholder="Genel not..." ${pipelineReadOnly?'readonly':'onchange="updateField(\'notes\',this.value)"'}>${lead.notes||''}</textarea>
         </div>
         <section id="pipeline-offer-section" aria-label="Teklif"></section>
       </div>
     </div>
     <div class="modal-footer-bar">
-      <button class="del-lead-btn" onclick="confirmDeleteLead()">Leadı sil</button>
+      <button class="del-lead-btn" data-pipeline-edit onclick="confirmDeleteLead()">Leadı sil</button>
       <div style="font-size:11px;color:var(--text3)">${(lead.timeline||[]).length} görüşme · ${(lead.contacts||[]).length} contact</div>
     </div>`;
   window.PipelineOffers?.mount(document.getElementById('pipeline-offer-section'), { lead, spaceId: activeSpaceId });
@@ -817,6 +830,7 @@ function submitInteraction(){
 
 // SUPABASE VERİ SİLME (Lead)
 function confirmDeleteLead(){
+  if (pipelineReadOnly) return;
   const lead=getLeads().find(l=>l.id===openLeadId);
   document.getElementById('confirm-title').textContent='Lead silinsin mi?';
   document.getElementById('confirm-sub').textContent=`"${lead.name} · ${lead.company}" kalıcı olarak silinecek.`;
@@ -878,6 +892,7 @@ async function renameSpace(id, newName){
 }
 
 function confirmDeleteSpace(id, name, cnt){
+  if (pipelineReadOnly) return;
   if(Object.keys(db.spaces).length <= 1) {
     alert("En az 1 tane space bulunmak zorundadır. Son space'i silemezsiniz!");
     return;
@@ -985,6 +1000,7 @@ function addColFromManager(){
 
 // SUPABASE VERİ SİLME (Sütun)
 function confirmDeleteCol(colId, colTitle, cnt){
+  if (pipelineReadOnly) return;
   const msg=cnt>0
     ? `"${colTitle}" sütununda ${cnt} lead var. Silerseniz bu leadlar da silinir.`
     : `"${colTitle}" sütunu silinecek.`;
