@@ -1,11 +1,12 @@
 import {createBhsGatewayActions} from '../_shared/bhs-jobs.mjs';
-// Shared sales-team offers. Every real registered user has the same rights.
+// Shared sales-team offers with optional read-only access.
 // owner_id records authorship; it is never a team-access predicate.
 // No bootstrap, bulk save/delete, Auth modification, or Travis operations.
 const tables={leads:'leads',versions:'pipeline_offer_versions',requests:'pipeline_offer_requests'};
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const validSlug=v=>typeof v==='string'&&v.length<=120&&/^[a-z0-9]+(?:-[a-z0-9]+)*-teklifi(?:-v\d+-[a-f0-9]{8})?$/.test(v);
 const text=(v,max=200)=>typeof v==='string'&&v.length>0&&v.length<=max;
+const viewerActions=new Set(['list','catalog','detail','price_history','saved_bhs_list','saved_bhs_detail']);
 export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}={}){
  const url=env('SUPABASE_URL'),secret=env('SUPABASE_SERVICE_ROLE_KEY')||JSON.parse(env('SUPABASE_SECRET_KEYS')||'{}').default,publicKey=env('SUPABASE_ANON_KEY')||JSON.parse(env('SUPABASE_PUBLISHABLE_KEYS')||'{}').default;
  async function db(path,{body,method='GET',jwt,admin=true,prefer}={}){
@@ -14,10 +15,15 @@ export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}=
   if(!response.ok){const error=new Error('Teklif kayıt servisi işlemi tamamlayamadı.');error.status=response.status;try{const detail=await response.json();if(/^[A-Z0-9_]{1,30}$/.test(detail.code||''))error.code='database_'+detail.code;const reasons=['step input changed','budget not found','preview lead required','reservation ownership mismatch','invalid settled usage','step result too large'];if(reasons.includes(detail.message))error.code=detail.message.replaceAll(' ','_');}catch{}throw error;}
   const raw=await response.text();return raw.trim()?JSON.parse(raw):null;
  }
- async function user(jwt){
+ async function user(jwt,action){
   if(!text(jwt,5000))throw Error('Pipeline oturumu gerekli.');
   const value=await db('/auth/v1/user',{admin:false,jwt});
   if(value?.is_anonymous===true||value?.app_metadata?.pipeline_offer_preview===true||!uuid.test(value?.id))throw Error('Geçerli Pipeline oturumu gerekli.');
+  if(value.app_metadata?.pipeline_read_only===true&&!viewerActions.has(action)){
+   const error=Error('Bu Pipeline hesabı salt okunur.');
+   error.code='pipeline_read_only';
+   throw error;
+  }
   return value;
  }
  async function teamLead(id){
@@ -39,10 +45,10 @@ export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}=
    if(Number(req.headers.get('content-length'))>4200000)throw Error('Test girdisi çok büyük.');
    const raw=await req.text();if(raw.length>4200000)throw Error('Test girdisi çok büyük.');
    const body=JSON.parse(raw),{action}=body;
-   if(typeof action==='string'&&action.startsWith('bhs_job_'))return reply(await createBhsGatewayActions({mode:'production',env,db,user,validateLead:teamLead,cryptoImpl})(body));
+   if(typeof action==='string'&&action.startsWith('bhs_job_'))return reply(await createBhsGatewayActions({mode:'production',env,db,user:jwt=>user(jwt,action),validateLead:teamLead,cryptoImpl})(body));
    if(action==='health')return reply({ready:true,mode:'pipeline-production'});
    if(['saved_bhs_save','saved_bhs_list','saved_bhs_detail'].includes(action)){
-    const who=await user(body.jwt),lead=await teamLead(body.leadId);
+    const who=await user(body.jwt,action),lead=await teamLead(body.leadId);
     if(lead.space_id!==body.spaceId)throw Error('BHS kaydının kart alanı doğrulanamadı.');
     const path='/rest/v1/pipeline_saved_bhs';
     const card='lead_id=eq.'+encodeURIComponent(lead.id)+'&space_id=eq.'+encodeURIComponent(lead.space_id);
@@ -62,11 +68,11 @@ export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}=
     return reply(rows[0]);
    }
    if(action==='authorize'){
-    const who=await user(body.jwt);if(body.leadId)await teamLead(body.leadId);
+    const who=await user(body.jwt,action);if(body.leadId)await teamLead(body.leadId);
     return reply({ownerId:who.id});
    }
    if(action==='draft_budget'){
-    const who=await user(body.jwt);
+    const who=await user(body.jwt,action);
     if(!/^[A-Za-z0-9_-]{1,100}$/.test(body.leadId||'')||!/^[a-f0-9]{64}$/.test(body.scope||'')||
        !['begin','status','get','reserve','complete','uncertain'].includes(body.op)||
        body.step!==undefined&&!/^model:proposal_translation:[a-f0-9]{64}$/.test(body.step)||
@@ -76,7 +82,7 @@ export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}=
     return reply(await db('/rest/v1/rpc/pipeline_offer_draft_budget_op',{method:'POST',body:{p_owner:who.id,p_lead:body.leadId,p_scope:body.scope,p_op:body.op,p_step:body.step??null,p_hash:body.hash??null,p_amount:body.amount??0,p_token:body.token??null,p_value:body.value??null}}));
    }
    if(action==='budget'){
-    const who=await user(body.jwt);await teamLead(body.leadId);
+    const who=await user(body.jwt,action);await teamLead(body.leadId);
     if(!['begin','status','get','reserve','complete','uncertain'].includes(body.op)||!text(body.leadId,100)||
        body.step!==undefined&&!/^[A-Za-z0-9:_-]{1,160}$/.test(body.step)||
        body.hash!==undefined&&!/^[a-f0-9]{64}$/.test(body.hash)||
@@ -86,7 +92,7 @@ export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}=
     return reply(await db('/rest/v1/rpc/'+(body.researchRunId?'pipeline_offer_additional_budget_op':'pipeline_offer_production_budget_op'),{method:'POST',body:{p_owner:who.id,p_lead:body.leadId,...(body.researchRunId?{p_research_run:body.researchRunId}:{}),p_op:body.op,p_step:body.step||null,p_hash:body.hash||null,p_amount:body.amount||0,p_token:body.token||null,p_value:body.value??null}}));
    }
    if(['save','save_variant','list','catalog','detail','prices','price_history','price_request','publish','publication','outbox'].includes(action)){
-    const who=await user(body.jwt),jwt=body.jwt;
+    const who=await user(body.jwt,action);
     if(action==='save'||action==='save_variant'){
      if(!text(body.args?.p_lead_id)||!text(body.args?.p_space_id)||!text(body.args?.p_request_id,80))throw Error('Test kartı bilgileri geçersiz.');
      await teamLead(body.args.p_lead_id);
@@ -136,6 +142,6 @@ export function createProductionGateway({env,fetchImpl=fetch,cryptoImpl=crypto}=
     return reply(rows[0]);
    }
    throw Error('Test işlemi geçersiz.');
-  }catch(error){return reply({error:error.message||'Teklif kayıt servisi tamamlanamadı.',code:error.code||'offer_gateway'},422);}
+  }catch(error){return reply({error:error.message||'Teklif kayıt servisi tamamlanamadı.',code:error.code||'offer_gateway'},error.code==='pipeline_read_only'?403:422);}
  };
 }
