@@ -852,6 +852,8 @@
       const title = dialog.querySelector('#ob-review-title');
       title.textContent='Araştırma hazırlanıyor';dialog.querySelector('.ob-research-report').replaceChildren();
       title.tabIndex = -1;
+      // Keep the choice across repricing only, never across a new brief.
+      roadmapToggle.checked=false;updateRoadmap();
       setReview(true);
       if(variant&&form.elements.bhsMode.value==='reuse')runReuse();else runAudit();
     });

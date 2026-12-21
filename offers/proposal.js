@@ -183,12 +183,12 @@ const template="<div class=\"so-shell\">\n<header class=\"so-header\"><div class
    const detailed=data.plans[id].steps.some(step=>step.roadmap);
    const outside=new Set(data.plans[id].optionalFindingIds||[]);
    for(const {finding,node} of advice){
-    const label=outside.has(finding.id)?(english?'Optional BHS recommendation · Outside this scope and fee':'BHS önerisi · Bu paketin kapsamına ve ücretine dahil değildir'):
-     (english?'BHS recommendation':'BHS önerisi');
-    node.textContent=label+' — '+finding.recommendation.action;
+    const label=outside.has(finding.id)?(english?'Optional BHS recommendation · Outside this scope and fee — ':'BHS önerisi · Bu paketin kapsamına ve ücretine dahil değildir — '):
+     (english?'Recommended action: ':'Önerilen aksiyon: ');
+    node.textContent=label+finding.recommendation.action;
    }
-   const serviceNames=new Map([...selected.services,...(data.projectPlan?.items||[]),
-    ...(data.monthlyPlan?.months||[]).flatMap(m=>[...m.services,...(m.projectPlan?.items||[])])].map(s=>[s.id,s.name]));
+   const serviceNames=new Map(data.plans[id].steps.some(step=>step.roadmap?.category)?[...selected.services,...(data.projectPlan?.items||[]),
+    ...(data.monthlyPlan?.months||[]).flatMap(m=>[...m.services,...(m.projectPlan?.items||[])])].map(s=>[s.id,s.name]):[]);
    track.classList.toggle('so-roadmap',detailed);
    if(detailed||$('.so-process h2').dataset.roadmap){
     const heading=$('.so-process h2');

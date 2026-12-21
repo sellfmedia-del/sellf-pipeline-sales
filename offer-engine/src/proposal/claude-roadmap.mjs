@@ -4,7 +4,7 @@ import {projectModelBrief,protectModelValue,redactInputText} from '../bhs/conver
 import {assertSchema,providerSchema} from '../bhs/schema.mjs';
 import {supportedNumbers} from '../bhs/numeric-evidence.mjs';
 import {draftBudgetCapKurus,hash,BudgetError} from '../budget/ledger.mjs';
-import {outsideRoadmapScope} from './bhs-actions.mjs';
+import {catalog,projects} from '../pricing/catalog.mjs';
 import {normalizeServiceText} from '../pricing/service-interpretation.mjs';
 import {applyImplementation} from './implementation-plan.mjs';
 
@@ -97,6 +97,43 @@ export async function generateRoadmap(ledger,context,language,{
 }
 
 const disallow=/[<>@₺£€$%\p{Cc}\p{Cf}]|⟦çıkarıldı⟧|https?:\/\/|www\.|\b(?:try|gbp|eur|usd|tl|garanti\w*|taahhut\w*|guarantee\w*|kesin sonuc|fixed fee|indirim|discount|dolar|avro|sterlin|yuzde|percent|hafta\w*|gunluk|gununde|gun icinde|ayinda|ay icinde|days?|weeks?|months?)\b/iu;
+const pricedNames=[...catalog,...projects].map(s=>({id:s.id,name:normalizeServiceText(s.name)}));
+// A label in another alternative, a brief or a BHS recommendation never
+// authorises a service in this step. Check free text as well as service IDs.
+const channels=[
+ [/\b(?:(?:meta|instagram|facebook) (?:ads|reklam\w*|campaigns?|kampanya\w*)|meta advertising|facebook advertising|instagram advertising)\b/,['meta']],
+ [/\b(?:google (?:ads|reklam\w*|adwords)|adwords|search ads|performance max|pmax)\b/,['google_ads']],
+ [/\btik\s*tok\b/,['tiktok']], [/\bamazon (?:ppc|ads|reklam\w*)\b/,['amazon_ppc']],
+ [/\b(?:programmatic|programatik)\b/,['programmatic']],
+ [/\bseo\b/,['technical_seo','onsite_seo','offsite_seo']],
+ [/\b(?:teknik|technical) seo\b/,['technical_seo']],
+ [/\b(?:backlink\w*|(?:off ?site|off ?page|site disi) seo)\b/,['offsite_seo']],
+ [/\b(?:on ?site|on ?page|site ici) seo\b/,['onsite_seo']],
+ [/\b(?:influencer\w*|fenomen\w*|kanaat onder\w*|kols?|(?:content )?creators? (?:outreach|partnership\w*|collab\w*|campaign\w*|marketing|activation\w*|seeding)|(?:recruit|engage|hire|partner with|collaborate with) (?:\w+ ){0,3}creators?|icerik uretici\w* (?:ile |ile bir )?(?:anlas\w*|is ?birlig\w*|kampanya\w*|ortak\w*))\b/,['influencer']],
+ [/\b(?:ugc|barter|user generated content|kullanici (?:uretimi|kaynakli) icerik\w*)\b/,['ugc']],
+ [/\b(?:e ?mail|e posta|mail) (?:pazarlama\w*|marketing|kampanya\w*|campaigns?|otomasyon\w*|automation|flows?|sequence\w*)\b|\b(?:newsletter\w*|e bulten\w*)\b/,['email_marketing']],
+ [/\b(?:growth danisman\w*|growth consulting)\b/,['growth','growth_initial','growth_after','growth_consultant']],
+ [/\b(?:brand ?book|kurumsal kimlik)\b/,['project_brandbook']],
+ [/\b(?:mobil uygulama geli\w*|app development)\b/,['project_app','custom_webmaster']],
+ [/\b(?:sosyal medya yonet\w*|social media management|organik sosyal medya)\b/,['social']],
+ [/\b(?:marka pazarlama\w*|brand marketing)\b/,['brand_marketing']],
+ [/\b(?:media planning|medya planlama\w*)\b/,['media_planning']],
+ [/\b(?:marketplace (?:management|operations)|pazaryeri (?:yonet\w*|operasyon\w*))\b/,['marketplace']],
+ [/\b(?:fulfill?ment|lojistik planlama\w*|logistics planning)\b/,['fulfillment']],
+ [/\b(?:moderasyon\w*|community moderation)\b/,['moderation']],
+ [/\b(?:yapay zeka entegrasyon\w*|ai integration)\b/,['ai']],
+ [/\b(?:b2b dijital pazarlama\w*|b2b digital marketing)\b/,['b2b']],
+ [/\b(?:graphic design|grafik tasarim\w*|static design)\b/,['design','project_static']],
+ [/\bmotion design\b/,['design','project_motion']]
+];
+function outsideRoadmapScope(value,ids){
+ const folded=normalizeServiceText(value);
+ const normalized=folded.replace(/[^a-z0-9]+/g,' ').trim();
+ const allowed=pricedNames.filter(s=>ids.includes(s.id));
+ return channels.some(([pattern,options])=>pattern.test(normalized)&&!options.some(id=>ids.includes(id)))||
+  pricedNames.some(s=>folded.includes(s.name)&&!allowed.some(a=>a.name.includes(s.name)));
+}
+
 function checkDetail(step,context){
  const copy=[step.title,step.reason,...step.actions,step.deliverable,step.measurement,step.outcome].join(' ');
  const normalized=normalizeServiceText(copy);
@@ -156,6 +193,8 @@ export async function enrichRoadmap({document,implementation,audit,language,open
   const report=audit.report?.conversation?.reportMarkdown;
   const context=protectModelValue({...implementation,brief,
    groups:implementation.groups.map(group=>({...group,minimumPhases:minimumPhases(group)})),
+   ...(implementation.proposedActions?{proposedActions:implementation.proposedActions.filter(row=>
+    implementation.groups.some(group=>!outsideRoadmapScope(row.action+' '+row.measurement,group.services.map(s=>s.id))))}:{}),
    ...(report&&report.length<=14000?{report}:{}),...(audit.report?.conversation?.limitations?{limitations:audit.report.conversation.limitations}:{})
   },{privateValues});
   ledger=await openLedger();

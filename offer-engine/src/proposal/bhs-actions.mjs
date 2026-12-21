@@ -58,7 +58,7 @@ export function retainProposalActions(plans,brief,audit,pricing,mode){
   const applicable=candidates.filter(theme=>ids.has(theme.service)&&!used.has(theme.service));
   if(!step)return;
   const linked=rows.flatMap(row=>row.findingIds||[]).filter(id=>approved.has(id)&&!used.has(id));
-  const guidance=[...new Set(linked)].map(id=>approved.get(id)).filter(a=>!outsideRoadmapScope(a.title+' '+a.measurement,[...ids]));
+  const guidance=[...new Set(linked)].map(id=>approved.get(id));
   guidance.push(...applicable.map(theme=>({title:theme.title,measurement:theme.metric})));
   if(guidance.length)step.bhsActions=guidance;
   linked.forEach(id=>used.add(id));
@@ -120,7 +120,7 @@ export function addBhsCalendarRecommendations(steps,audit,groups){
   for(const [id,pattern] of scopeLabels)if(pattern.test(scopeText))ids.add(id);
   if(!ids.size||/\b(?:sms|push|retargeting)\b/u.test(folded)&&![...ids].some(id=>['meta','google_ads','tiktok','programmatic'].includes(id)))continue;
   const serviceIds=[...ids];
-  const eligible=scopes.flatMap((services,i)=>serviceIds.every(id=>services.has(id))&&!outsideRoadmapScope(action+' '+measurement,[...services])?[i]:[]);
+  const eligible=scopes.flatMap((services,i)=>serviceIds.every(id=>services.has(id))?[i]:[]);
   if(!eligible.length)continue;
   const previous=Math.max(-1,...serviceIds.map(id=>lastPlacement.get(id)??-1));
   const index=eligible.find(i=>i>previous)??eligible.at(-1);
@@ -146,40 +146,4 @@ export function applyBhsCalendar(plans,audit,pricing){
   const groups=steps.map((_,i)=>({services:alternative.services,...(i===steps.length-1?{projectPlan:pricing.projectPlan}:{})}));
   addBhsCalendarRecommendations(steps,audit,groups);
  }
-}
-
-// A label in another alternative, a brief or a BHS recommendation never
-// authorises a service in this step. Check free text as well as service IDs.
-const channels=[
- [/\b(?:(?:meta|instagram|facebook) (?:ads|reklam\w*|campaigns?|kampanya\w*)|meta advertising|facebook advertising|instagram advertising)\b/,['meta']],
- [/\b(?:google (?:ads|reklam\w*|adwords)|adwords|search ads|performance max|pmax)\b/,['google_ads']],
- [/\btik\s*tok\b/,['tiktok']], [/\bamazon (?:ppc|ads|reklam\w*)\b/,['amazon_ppc']],
- [/\b(?:programmatic|programatik)\b/,['programmatic']],
- [/\bseo\b/,['technical_seo','onsite_seo','offsite_seo']],
- [/\b(?:teknik|technical) seo\b/,['technical_seo']],
- [/\b(?:backlink\w*|(?:off ?site|off ?page|site disi) seo)\b/,['offsite_seo']],
- [/\b(?:on ?site|on ?page|site ici) seo\b/,['onsite_seo']],
- [/\b(?:influencer\w*|fenomen\w*|kanaat onder\w*|kols?|(?:content )?creators? (?:outreach|partnership\w*|collab\w*|campaign\w*|marketing|activation\w*|seeding)|(?:recruit|engage|hire|partner with|collaborate with) (?:\w+ ){0,3}creators?|icerik uretici\w* (?:ile |ile bir )?(?:anlas\w*|is ?birlig\w*|kampanya\w*|ortak\w*))\b/,['influencer']],
- [/\b(?:ugc|barter|user generated content|kullanici (?:uretimi|kaynakli) icerik\w*)\b/,['ugc']],
- [/\b(?:e ?mail|e posta|mail) (?:pazarlama\w*|marketing|kampanya\w*|campaigns?|otomasyon\w*|automation|flows?|sequence\w*)\b|\b(?:newsletter\w*|e bulten\w*)\b/,['email_marketing']],
- [/\b(?:growth danisman\w*|growth consulting)\b/,['growth','growth_initial','growth_after','growth_consultant']],
- [/\b(?:brand ?book|kurumsal kimlik)\b/,['project_brandbook']],
- [/\b(?:mobil uygulama geli\w*|app development)\b/,['project_app','custom_webmaster']],
- [/\b(?:sosyal medya yonet\w*|social media management|organik sosyal medya)\b/,['social']],
- [/\b(?:marka pazarlama\w*|brand marketing)\b/,['brand_marketing']],
- [/\b(?:media planning|medya planlama\w*)\b/,['media_planning']],
- [/\b(?:marketplace (?:management|operations)|pazaryeri (?:yonet\w*|operasyon\w*))\b/,['marketplace']],
- [/\b(?:fulfill?ment|lojistik planlama\w*|logistics planning)\b/,['fulfillment']],
- [/\b(?:moderasyon\w*|community moderation)\b/,['moderation']],
- [/\b(?:yapay zeka entegrasyon\w*|ai integration)\b/,['ai']],
- [/\b(?:b2b dijital pazarlama\w*|b2b digital marketing)\b/,['b2b']],
- [/\b(?:graphic design|grafik tasarim\w*|static design)\b/,['design','project_static']],
- [/\bmotion design\b/,['design','project_motion']]
-];
-export function outsideRoadmapScope(value,ids){
- const folded=normalizeServiceText(value);
- const normalized=folded.replace(/[^a-z0-9]+/g,' ').trim();
- const allowed=pricedNames.filter(s=>ids.includes(s.id));
- return channels.some(([pattern,options])=>pattern.test(normalized)&&!options.some(id=>ids.includes(id)))||
-  pricedNames.some(s=>folded.includes(s.name)&&!allowed.some(a=>a.name.includes(s.name)));
 }
