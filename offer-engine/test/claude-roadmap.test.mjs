@@ -124,3 +124,45 @@ test('Claude transport counts and settles once, reuses the response, rejects exh
  ledger.status=async()=>({capKurus:1000,chargedKurus:1000});
  await assert.rejects(generateRoadmap(ledger,ctx,'tr',transport),{code:'budget_limit'});assert.equal(calls,2);
 });
+
+test('December draft with production defaults reaches English translation and Claude, reuses paid translation and preserves prices',async t=>{
+ const {body}=await fixture(t);
+ const {createRuntimeProviders}=await import('../src/budget/providers.mjs');
+ const old={model:process.env.OFFER_SUPPORT_MODEL,transport:process.env.OFFER_MODEL_TRANSPORT};
+ delete process.env.OFFER_SUPPORT_MODEL;delete process.env.OFFER_MODEL_TRANSPORT;
+ t.after(()=>{for(const [key,value] of [['OFFER_SUPPORT_MODEL',old.model],['OFFER_MODEL_TRANSPORT',old.transport]]){
+  if(value===undefined)delete process.env[key];else process.env[key]=value;
+ }});
+ const {ledger,total}=memoryLedger({charged:0});
+ ledger.begin=ledger.status=async()=>({capKurus:1000,chargedKurus:total()});
+ const calls=[];
+ let date=Date.UTC(2026,11,21);
+ const claims=codec.decode(body.proposalProof,session,host,Date.now());
+ body.proposalProof=codec.encode({...claims,createdAt:date},session,host);
+ const handler=createProposalHandler({now:()=>date,getSecret:()=>secret,logger:{warn(){}},getLedger:async()=>ledger,generateRoadmap:(_,ctx,language)=>answer(ctx,language),
+  getProviders:opts=>createRuntimeProviders({...opts,geminiKey:'synthetic',now:()=>date,
+   researchFx:async()=>({usdTry:50}),fetchImpl:async(url,init)=>{
+    calls.push(url);
+    if(url.endsWith(':countTokens'))return Response.json({totalTokens:4500});
+    const req=JSON.parse(init.body),{texts}=JSON.parse(req.contents[0].parts[0].text);
+    const data=texts?{translations:texts.map(text=>'English '+text),plans:[]}:{plans:[]};
+    return Response.json({modelVersion:'gemini-3.8-flash',usageMetadata:{promptTokenCount:4500,candidatesTokenCount:1500,totalTokenCount:6000},
+     candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(data)}]}}]});
+   }})});
+ const compose=async(language,claudeRoadmap)=>{
+  const res=response();await handler(request({...body,brief:{...body.brief,language},claudeRoadmap}),res);
+  assert.equal(res.code,200,res.data.error);
+  assert.deepEqual(res.data.result.data.alternatives.map(a=>a.monthlyAmount),body.pricing.data.alternatives.map(a=>a.monthlyAmount));
+  return res.data;
+ };
+ const en=await compose('en',true);assert.equal(en.roadmap.status,'applied');assert.ok(en.saveProof);
+ assert.equal(en.result.data.provenance.translation.model,'gemini-3.8-flash');
+ const afterEnglish=total();assert.equal(afterEnglish,47);
+ assert.equal((await compose('en',false)).roadmap,undefined);
+ assert.equal(total(),afterEnglish);assert.equal(calls.length,2);
+ date=Date.UTC(2027,0,2);
+ body.proposalProof=codec.encode({...claims,createdAt:date},session,host);
+ await compose('tr',false);assert.equal(calls.length,4);
+ assert.equal(total()-afterEnglish,93);
+ assert.ok(calls.every(url=>url.includes('/gemini-3.8-flash:')));
+});

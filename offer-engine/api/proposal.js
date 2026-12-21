@@ -85,7 +85,11 @@ export function createProposalHandler({getProvider=null,generateRoadmap,getSecre
       ledger=await getLedger(req,res,context.leadId,{scope});
       draftCost=await ledger.begin();
       if(draftCost.capKurus!==draftBudgetCapKurus)throw new BudgetError('draft_budget_unavailable','Bağımsız teklif taslağı bütçesi doğrulanamadı.');
-      const providers=getProviders({ledger,pricing:researchTariff});
+      // The introductory Flash rate ends in December. Only the draft
+      // ledger uses these rates, with its existing 10 TRY cap.
+      const pricing=now()<Date.UTC(2027,0,1)?researchTariff:{...researchTariff,models:{...researchTariff.models,
+       'gemini-3.8-flash':{input:1.50,output:7.50,cachedInput:.15}}};
+      const providers=getProviders({ledger,pricing});
       const reviewOptions={onImplementationReview:review=>{draftPlanReview=review;}};
       const data=language==='en'?await localizeProposal(result.data,language,{providers,implementation,...reviewOptions}):
        await writeImplementation(result.data,implementation,providers,reviewOptions);

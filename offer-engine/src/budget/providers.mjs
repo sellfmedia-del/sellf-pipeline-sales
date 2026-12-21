@@ -165,7 +165,15 @@ export function createBoundedProviders({ledger,geminiKey=offerGeminiKey(),tavily
     throw error;
    }
    if(cached?.state==='complete'){if(cached.value?.rejected)throw new BudgetError('provider_rejected','Bu model isteği daha önce reddedildi; aynı istek yeniden başlatılmadı.');return validated(cached.value);}
-   if(model.startsWith('gemini-2.5-')&&now()>=Date.parse('2026-12-01T00:00:00Z'))throw new BudgetError('not_configured','Seçili Pro modelinin destek süresi doldu; yeni ücretli çağrı yapılmadı.');
+   if(model.startsWith('gemini-2.5-')&&now()>=Date.parse('2026-12-01T00:00:00Z')){
+    // Only new draft calls move to the supported Flash model. Check legacy
+    // receipts first and never replace a reserved or uncertain request.
+    if(!cached&&model==='gemini-2.5-flash'&&['proposal_translation','proposal_implementation'].includes(stage)){
+     return this.generate(stage,input,schema,{model:'gemini-3.8-flash',maxOutputTokens,minOutputTokens,reserveForFollowingKurus,
+      thinkingLevel,jsonMode,recoveryAttempt,recoveryDeadline,validateData});
+    }
+    throw new BudgetError('not_configured','Seçili '+model+' modelinin destek süresi doldu. Yeni ücretli çağrı yapılmadı.');
+   }
    await checkCurrency();if(gateway)await gateway.ready(model);
    // Exact request is tokenized before generation. Additional input allowance
    // covers control/schema overhead; no tools, media, history or autonomous loop.

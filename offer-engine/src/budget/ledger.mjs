@@ -39,7 +39,7 @@ export const quoteSearch=(depth='advanced')=>{if(!['basic','advanced'].includes(
 export function consumedModel(model,input,output,fx,now=Date.now(),cachedInput=0,pricing=tariff){
  quoteModel(model,input,output,now,pricing);
  if(!Number.isFinite(fx)||fx<=0||fx>tariff.usdTry||!Number.isSafeInteger(cachedInput)||cachedInput<0||cachedInput>input)throw new BudgetError('provider_accounting','Kullanım veya kur kaydı geçersiz.');
- const rate=tariff.models[model],usd=((input-cachedInput)*rate.input+cachedInput*rate.cachedInput+output*rate.output)/1e6;
+ const rate=pricing.models[model],usd=((input-cachedInput)*rate.input+cachedInput*rate.cachedInput+output*rate.output)/1e6;
  return Math.ceil(usd*fx*1.03*100);
 }
 export function consumedSearch(credits,fx){if(!Number.isFinite(credits)||credits<0||credits>2||!Number.isFinite(fx)||fx<=0||fx>tariff.usdTry)throw new BudgetError('provider_accounting','Arama tüketimi veya kur kaydı geçersiz.');return Math.ceil(credits*tariff.tavilyCredit*fx*1.03*100);}
