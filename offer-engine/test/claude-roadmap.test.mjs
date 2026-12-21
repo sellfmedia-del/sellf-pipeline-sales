@@ -7,7 +7,7 @@ import {conversationAuditResult} from '../src/bhs/conversation-report.mjs';
 import {pricingEngine} from '../src/engines/pricing-engine.mjs';
 import {createPricingProof,digest} from '../src/pricing/proof.mjs';
 import {logoProof} from '../src/proposal/logo-proof.mjs';
-import {generateRoadmap} from '../src/proposal/claude-roadmap.mjs';
+import {generateRoadmap,applyRoadmap} from '../src/proposal/claude-roadmap.mjs';
 import {brief as base,researchedReport,researchSources,memoryLedger} from './fixtures/bhs-conversation.mjs';
 import {offerFixture,response,runId} from './fixtures/offer.mjs';
 
@@ -42,6 +42,7 @@ function answer(ctx,lang){
  const en=lang==='en';
  return {plans:ctx.groups.map(group=>({groupId:group.id,steps:(group.month?[group.month===1?'Pilot':'Review']:
   en?['Check order attribution','Pilot product messaging','Review order quality']:['Sipariş kaynağı','Ürün anlatımı','Sipariş kalitesi']).map(title=>({
+   category:'growth',impact:'high',outcome:en?'Clearer conversion signals':'Daha güvenilir sipariş ölçümü',
    serviceIds:group.services.map(s=>s.id),findingIds:[ctx.findings[0].id],briefQuote:'',title,
    reason:en?'Check the external order path.':'Harici sipariş akışını doğrulamak gerekiyor.',
    actions:en?['Compare referral events','Review order logs']:['Yönlendirmeleri karşılaştır','Sipariş kayıtlarını incele'],
@@ -100,11 +101,13 @@ test('conflicts, manual and invalid approvals never call Claude; errors and unsa
   ()=>{throw Error('timeout');},()=>{throw Object.assign(Error(),{code:'budget_limit'});},
   (_,out)=>out.plans.pop(),s=>s.serviceIds.push('google_ads'),s=>s.findingIds=['fake'],
   s=>s.actions[0]='Google Ads kampanyası aç',s=>s.deliverable='Garanti satış',s=>s.reason='9000 TL',
+  s=>s.actions[0]='Influencerlarla çalış',s=>s.reason='Creator partnerships',s=>s.outcome='Daha çok influencer iş birliği',
+  s=>s.measurement='UGC etkileşimi',s=>s.deliverable='Influencer list',s=>s.title='Fenomenlerle iş birliği',
   s=>s.actions[0]='<script>',s=>s.actions[0]='Üç haftada teslim',s=>s.reason='Talep 99887 artacak'
  ]){
   const result=await run({claudeRoadmap:true},ctx=>{const out=answer(ctx);change(out.plans[0].steps[0],out);return out;});
   assert.equal(result.code,200);assert.notEqual(result.data.roadmap.status,'applied',String(change));
-  assert.deepEqual(result.data.result.data.plans,original);assert.ok(result.data.saveProof);
+  assert.deepEqual(result.data.result.data.plans,original);assert.equal(result.data.saveProof,undefined);
  }
 });
 test('Claude transport counts and settles once, reuses the response, rejects exhausted budgets without a generation',async()=>{
@@ -165,4 +168,45 @@ test('December draft with production defaults reaches English translation and Cl
  await compose('tr',false);assert.equal(calls.length,4);
  assert.equal(total()-afterEnglish,93);
  assert.ok(calls.every(url=>url.includes('/gemini-3.8-flash:')));
+});
+
+test('the same BHS advice can be included in one option and outside the fee in another',()=>{
+ const services=ids=>ids.map(id=>({id}));
+ const ctx={groups:[{id:'growth_operations',services:services(['influencer','meta'])},
+  {id:'operations_bundle',services:services(['ugc','meta'])}],brief:{},findings:[{id:'f',statement:'Pilot',sourceIds:['s']}]};
+ const doc={plans:{growth_operations:{steps:[]},operations_bundle:{steps:[]}},
+  bhs:{findings:[{id:'f',recommendation:{action:'Test influencer marketing'}}]}};
+ const out=answer(ctx,'en');
+ out.plans[0].steps[0].actions[0]='Pilot influencer marketing';
+ out.plans[1].steps[0].actions[0]='Review UGC assets';
+ const {plans}=applyRoadmap(doc,ctx,out,'en');
+ assert.equal(plans.growth_operations.optionalFindingIds,undefined);
+ assert.deepEqual(plans.operations_bundle.optionalFindingIds,['f']);
+ assert.equal(plans.growth_operations.steps[0].roadmap.impact,'high');
+ out.plans[1].steps[0].actions[0]='Launch influencer collaborations';
+ assert.throws(()=>applyRoadmap(doc,ctx,out,'en'),/Unsafe/);
+ out.plans[1].steps[0].serviceIds.push('influencer');
+ assert.throws(()=>applyRoadmap(doc,ctx,out,'en'),/Unverified/);
+});
+
+test('twelve selected services need at least six phases and full coverage',()=>{
+ const services=['account','growth_after','meta','marketplace','ecommerce_planning','social','design','brand_marketing',
+  'influencer','ecommerce_webmaster','amazon_ppc','technical_seo'].map(id=>({id}));
+ const ctx={groups:[{id:'growth_operations',services}],brief:{},findings:[{id:'f',statement:'Pilot',sourceIds:['s']}]};
+ const doc={plans:{growth_operations:{steps:[]}}},out=answer(ctx,'en'),steps=out.plans[0].steps;
+ assert.throws(()=>applyRoadmap(doc,ctx,out,'en'),/phase count/);
+ steps.push(...steps.map(s=>({...s,title:'Revise '+s.title})));
+ steps.forEach((step,i)=>step.serviceIds=services.slice(i*2,i*2+2).map(s=>s.id));
+ assert.equal(applyRoadmap(doc,ctx,out,'en').plans.growth_operations.steps.length,6);
+ steps[5].serviceIds.pop();
+ assert.throws(()=>applyRoadmap(doc,ctx,out,'en'),/Unverified/);
+});
+
+test('a service-linked BHS observation cannot be replaced by unrelated findings',()=>{
+ const ctx={groups:[{id:'operations_bundle',services:[{id:'meta',findingIds:['relevant']}]}],brief:{},
+  findings:['other','relevant'].map(id=>({id,statement:'Observation',sourceIds:['s']}))};
+ const doc={plans:{operations_bundle:{steps:[]}}},out=answer(ctx,'en');
+ assert.throws(()=>applyRoadmap(doc,ctx,out,'en'),/linked BHS/);
+ out.plans[0].steps[0].findingIds=['relevant'];
+ assert.deepEqual(applyRoadmap(doc,ctx,out,'en').plans.operations_bundle.steps[0].findingIds,['relevant']);
 });

@@ -135,6 +135,9 @@ export function createProposalHandler({getProvider=null,generateRoadmap,getSecre
      }catch{logFailure('proposal_roadmap_unavailable');}
     }
     const envelope={...result,stage:'proposal',engineVersion:proposalEngine.version,inputHash,runId:randomUUID()};assertResult('proposal',envelope);
+    // Preserve the draft for diagnostics, but issue no save capability for a failed opt-in.
+    if(roadmap&&roadmapInfo.status!=='applied')return res.status(200).json({phase:'complete',result:envelope,
+     roadmap:roadmapInfo,...(draftCost?.capKurus===draftBudgetCapKurus?{draftCost}:{})});
     return res.status(200).json({phase:'complete',result:envelope,...(draftCost?.capKurus===draftBudgetCapKurus?{draftCost}:{}),
      ...(roadmapInfo?{roadmap:roadmapInfo}:{}),...(draftPlanStatus?{draftPlanStatus}:{}),...(draftPlanReview?{draftPlanReview}:{}),saveProof:codec.encode({kind:'proposal_ready',createdAt:now(),...claims,proposalHash:digest(envelope)},session,host)});
    }

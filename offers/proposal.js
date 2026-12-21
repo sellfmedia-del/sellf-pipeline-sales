@@ -98,6 +98,7 @@ const template="<div class=\"so-shell\">\n<header class=\"so-header\"><div class
    if(!items.length)add('li',t('Bu öncelikte doğrulanmış bulgu yok.'),list);
    $('#so-count-'+key).textContent=({urgent:t('Acil'),important:t('Önemli'),low:t('Düşük öncelikli')})[key]+' · '+items.length;
   }
+  const advice=[];
   if(data.bhs.bhsSections){
    const grouped=add('section','',$('#so-analysis'),'so-benchmark');
    const byId=new Map(findings.map(f=>[f.id,f]));
@@ -116,7 +117,7 @@ const template="<div class=\"so-shell\">\n<header class=\"so-header\"><div class
      const label=quadrants[f.swotQuadrant]?.[english?1:0];
      add('strong',(label?label+' · ':'')+f.statement,row);
      add('p',f.impact,row);
-     if(f.recommendation?.action)add('p',(english?'Recommended action: ':'Önerilen aksiyon: ')+f.recommendation.action,row);
+     if(f.recommendation?.action)advice.push({finding:f,node:add('p','',row)});
      if(f.recommendation?.measurement)add('p',(english?'Success measure: ':'Başarı ölçümü: ')+f.recommendation.measurement,row);
      add('small',f.sourceIds.join(' · '),row);
     }
@@ -180,6 +181,14 @@ const template="<div class=\"so-shell\">\n<header class=\"so-header\"><div class
    selected.services.forEach((s,i)=>{const box=add('div','',list,'so-service'),b=add('button','✓ '+s.name+' +',box);b.type='button';b.setAttribute('aria-expanded','false');const p=add('p',s.description,box);p.hidden=true;p.id='so-service-'+i;b.setAttribute('aria-controls',p.id);b.addEventListener('click',()=>{p.hidden=!p.hidden;b.setAttribute('aria-expanded',String(!p.hidden));});});
    const track=$('#so-track');track.replaceChildren();
    const detailed=data.plans[id].steps.some(step=>step.roadmap);
+   const outside=new Set(data.plans[id].optionalFindingIds||[]);
+   for(const {finding,node} of advice){
+    const label=outside.has(finding.id)?(english?'Optional BHS recommendation · Outside this scope and fee':'BHS önerisi · Bu paketin kapsamına ve ücretine dahil değildir'):
+     (english?'BHS recommendation':'BHS önerisi');
+    node.textContent=label+' — '+finding.recommendation.action;
+   }
+   const serviceNames=new Map([...selected.services,...(data.projectPlan?.items||[]),
+    ...(data.monthlyPlan?.months||[]).flatMap(m=>[...m.services,...(m.projectPlan?.items||[])])].map(s=>[s.id,s.name]));
    track.classList.toggle('so-roadmap',detailed);
    if(detailed||$('.so-process h2').dataset.roadmap){
     const heading=$('.so-process h2');
@@ -193,10 +202,19 @@ const template="<div class=\"so-shell\">\n<header class=\"so-header\"><div class
     add('span',s.time,header);add('strong',s.title,header);
     if(s.roadmap){
      item.open=index===0;
+     const {category,impact,outcome,serviceIds}=s.roadmap;
+     if(category&&impact){
+      const stages=english?{quick_win:'Quick win',growth:'Growth',scale:'Scale'}:{quick_win:'Hızlı kazanım',growth:'Büyüme',scale:'Ölçekleme'};
+      const levels=english?{high:'High impact',medium:'Medium impact',low:'Low impact'}:{high:'Yüksek etki',medium:'Orta etki',low:'Düşük etki'};
+      add('small',stages[category]+' · '+levels[impact],item);
+      const names=(serviceIds||[]).map(id=>serviceNames.get(id)).filter(Boolean);
+      if(names.length)add('small',(english?'Services · ':'Hizmetler · ')+names.join(', '),item);
+     }
      add('p',s.roadmap.reason,item);
      const actions=add('ul','',item);
      for(const action of s.roadmap.actions)add('li',action,actions);
      add('small',(english?'Deliverable · ':'Beklenen çıktı · ')+s.roadmap.deliverable,item);
+     if(outcome)add('small',(english?'Expected effect · ':'Beklenen etki · ')+outcome,item);
     }
     if(s.measurement)add('small',(english?'Measure · ':'Ölçüm · ')+s.measurement,item);
     for(const action of s.bhsActions||[]){

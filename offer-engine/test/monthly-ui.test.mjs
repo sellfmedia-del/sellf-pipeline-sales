@@ -285,14 +285,23 @@ test('Claude roadmap is opt-in, distinct from calendar and manual plans, respons
    assert.equal(await roadmap.isChecked(),false);assert.equal(await calendar.isEnabled(),true);
    await page.selectOption('.ob-plan-mode','growth');await roadmap.check();
   }
+  await page.locator('.ob-services-edit').click();
+  await page.locator('.ob-price').click();await roadmap.waitFor();
+  assert.equal(await roadmap.isChecked(),true);
   await page.evaluate(()=>{
+   let fail=true;
    const compose=window.PipelineProposalRequest;
    window.PipelineProposalRequest=async input=>{
     const res=await compose(input);
     if(input.claudeRoadmap){
+     if(fail){fail=false;return {...res,roadmap:{status:'invalid'},saveProof:undefined};}
+     const data=res.result.data;
+     data.bhs.bhsSections=[{title:'Fırsatlar',complete:true,findingIds:['example']}];
+     data.bhs.findings.push({id:'example',sourceIds:[],statement:'Kanal analizi',impact:'Test',recommendation:{action:'Influencer pilotu'}});
+     data.plans.operations_bundle.optionalFindingIds=['example'];
      res.roadmap={status:'applied',cost:{chargedKurus:120,capKurus:1000}};
      for(const plan of Object.values(res.result.data.plans))for(const step of plan.steps){
-      step.roadmap={reason:'Ürün talebinin kaynağını doğrulamak',actions:['Talepleri ayır','Kayıtları karşılaştır'],deliverable:'Kanal raporu'};
+      step.roadmap={category:'growth',impact:'high',outcome:'Talep kalitesini artırmak',reason:'Ürün talebinin kaynağını doğrulamak',actions:['Talepleri ayır','Kayıtları karşılaştır'],deliverable:'Kanal raporu'};
       step.measurement='Doğrulanmış talep sayısı';
      }
     }
@@ -300,6 +309,10 @@ test('Claude roadmap is opt-in, distinct from calendar and manual plans, respons
    };
   });
   const preview=async()=>{await page.locator('.ob-compose').click();await page.locator('.ob-proposal:not([hidden])').waitFor();};
+  await page.locator('.ob-compose').click();
+  await page.locator('.ob-review-notice').filter({hasText:'Taslak kaydedilemez'}).waitFor();
+  assert.equal(await page.locator('.ob-save').isVisible(),false);
+  assert.equal(await page.locator('.ob-proposal').isVisible(),false);
   await preview();
   assert.match(await page.locator('.ob-review-notice').textContent(),/Claude yol haritası hazır/);
   assert.equal(await page.locator('.so-roadmap>.so-step[open]').count(),1);
@@ -308,10 +321,18 @@ test('Claude roadmap is opt-in, distinct from calendar and manual plans, respons
   assert.equal(await second.locator('li').count(),2);
   assert.match(await second.textContent(),/Kanal raporu/);
   assert.ok(await page.locator('.so-roadmap').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  if(!monthly)await page.locator('.so-option').nth(1).click();
+  assert.match(await second.textContent(),/Büyüme · Yüksek etki/);
+  assert.match(await second.textContent(),/Talep kalitesini artırmak/);
+  if(!monthly){
+   await page.locator('.so-option').first().click();
+   assert.doesNotMatch(await page.locator('#so-analysis').textContent(),/ücretine dahil değildir/);
+   await page.locator('.so-option').nth(1).click();
+  }
+  assert.match(await page.locator('#so-analysis').textContent(),/ücretine dahil değildir/);
+  assert.doesNotMatch(await page.locator('.so-roadmap').textContent(),/Influencer/);
   await roadmap.uncheck();await preview();
   assert.equal(await page.locator('.so-roadmap').count(),0);
-  assert.deepEqual(await page.evaluate(()=>reviewCalls.filter(c=>c.proposalProof).map(c=>[!!c.claudeRoadmap,!!c.bhsCalendar])),[[true,false],[false,false]]);
+  assert.deepEqual(await page.evaluate(()=>reviewCalls.filter(c=>c.proposalProof).map(c=>[!!c.claudeRoadmap,!!c.bhsCalendar])),[[true,false],[true,false],[false,false]]);
   assert.deepEqual(errors,[]);await page.close();
  }}finally{await browser.close();}
 });

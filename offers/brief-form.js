@@ -121,7 +121,7 @@
       bhsCalendarToggle.disabled=roadmapToggle.checked;
       dialog.querySelector('#ob-roadmap-hint').textContent=manual?'Manuel adımlar korunur. Claude için Growth veya Operasyon seç.':
        incomplete?'Detaylı yol haritası için BHS’yi tamamla ve marka bağlamını doğrula.':
-       'BHS ve seçili hizmetlerden aşamalar, aksiyonlar, çıktılar ve ölçümler oluşturur. Bu seçenek BHS takviminin yerini alır. Ayrı bütçe sınırı 10 TL.';
+       'Yalnızca seçili hizmetleri planlar. BHS bulguları önceliği belirler. Kapsam dışı öneriler BHS’de kalır. Bu seçenek BHS takviminin yerini alır. Ayrı bütçe sınırı 10 TL.';
     }
     const monthlyToggle=dialog.querySelector('.ob-monthly-toggle'),monthlyBox=dialog.querySelector('.ob-monthly-editor'),standardBox=dialog.querySelector('.ob-standard-editor'),monthlyError=dialog.querySelector('.ob-monthly-error');
     function invalidatePricing(){
@@ -469,7 +469,7 @@
       const box=dialog.querySelector('.ob-pricing'),data=result.data;box.replaceChildren();box.hidden=false;
       const add=(tag,text,parent=box)=>{const node=document.createElement(tag);node.textContent=text;parent.appendChild(node);return node;};
       const monthly=data.pricingMode==='monthly';
-      roadmapToggle.checked=false;updateRoadmap();
+      updateRoadmap();
       bhsCalendarChoice.hidden=data.quote?.status==='pending';
       add('h3',monthly?'Ay bazlı hizmet bedelleri':'Aylık fiyat alternatifleri');
       if(data.quote?.status==='ready'){const fx=data.quote.exchangeRate;add('p','Sabit teklif kuru: 1 USD = '+fx.rate+' TL · TCMB '+fx.publishedAt+'. Gönderilmiş teklifin tutarı kur değişikliğiyle güncellenmez.');}
@@ -570,6 +570,18 @@
           if(response.draftCost)showDraftCost(response.draftCost);
           if(response.phase==='complete'){
             hideLogoRecovery();
+            const info=response.roadmap;
+            const roadmapNotice=!claudeRoadmap?'':info?.status==='applied'?' Claude yol haritası hazır.':
+             (info?.status==='budget'?' Yol haritası bütçesi yetersiz.':info?.status==='insufficient'?' BHS verileri yol haritası için yetersiz.':
+              info?.status==='invalid'?' Claude yanıtı kapsam veya içerik kontrolünden geçmedi.':
+              info?.status==='unconfigured'?' Claude bağlantısı yapılandırılmamış.':' Claude yol haritası oluşturulamadı veya doğrulanamadı.')+' Taslak kaydedilemez. Tekrar dene veya standart plan için Claude seçimini kaldır.';
+            const roadmapCost=info?.cost?' Yol haritası kullanımı ve rezervi '+formatMoney(info.cost.chargedKurus/100)+' / '+formatMoney(info.cost.capKurus/100)+'.':'';
+            if(claudeRoadmap&&(info?.status!=='applied'||!response.saveProof)){
+              draft.proposal=null;draft.saveProof=null;draft.saved=null;
+              for(const cls of ['ob-proposal','ob-approval','ob-save','ob-publish'])dialog.querySelector('.'+cls).hidden=true;
+              notice.textContent=(info?.status==='applied'?'Yol haritası kayıt için doğrulanamadı.':roadmapNotice)+roadmapCost;
+              return;
+            }
             draft.proposal=response.result;draft.saveProof=response.saveProof;draft.saved=null;
             const box=dialog.querySelector('.ob-proposal');box.hidden=false;window.PipelineProposal.mount(box,response.result.data);
             dialog.querySelector('.ob-pricing').hidden=true;dialog.querySelector('.ob-research-report').hidden=true;
@@ -580,12 +592,6 @@
               try{planReviewNotice=(await import('/offers/implementation-review.mjs')).implementationReviewNotice(response.draftPlanReview);}
               catch{planReviewNotice='Planın doğrulama ayrıntıları yüklenemedi; uygulama adımlarını kontrol et.';}
             }
-            const info=response.roadmap;
-            const roadmapNotice=!claudeRoadmap?'':info?.status==='applied'?' Claude yol haritası hazır.':
-             (info?.status==='budget'?' Yol haritası bütçesi yetersiz.':info?.status==='insufficient'?' BHS verileri yol haritası için yetersiz.':
-              info?.status==='invalid'?' Claude yanıtı kapsam veya içerik kontrolünden geçmedi.':
-              info?.status==='unconfigured'?' Claude bağlantısı yapılandırılmamış.':' Claude yol haritası oluşturulamadı veya doğrulanamadı.')+' Mevcut başlangıç planı korundu.';
-            const roadmapCost=info?.cost?' Yol haritası kullanımı ve rezervi '+formatMoney(info.cost.chargedKurus/100)+' / '+formatMoney(info.cost.capKurus/100)+'.':'';
             const calendarApplied=bhsCalendar&&Object.values(response.result.data.plans).some(plan=>plan.steps.some(step=>step.bhsActions?.some(action=>action.recommendation)));
             const calendarNotice=bhsCalendar?(calendarApplied?' BHS önerileri teklif takvimine eklendi.':' Seçili hizmetlerle eşleşen BHS önerisi bulunamadı.'):'';
             dialog.querySelector('#ob-review-title').textContent='Teklif taslağı hazır';notice.textContent=(draft.audit?.data.researchContinuity?.notice||'')+
