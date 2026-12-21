@@ -48,7 +48,9 @@
           </fieldset>
         </form>
         <section class="ob-review" aria-labelledby="ob-review-title" hidden>
-          <span class="ob-review-tag">ÖN BHS ARAŞTIRMASI</span><h2 id="ob-review-title" tabindex="-1">Araştırma hazırlanıyor</h2><p class="ob-review-notice" role="status"></p><p class="ob-research-website ob-hint" hidden></p><button type="button" class="ob-confirm-website" hidden>Adresi doğruladım, BHS’yi başlat</button><p class="ob-draft-cost ob-hint" hidden></p><details class="ob-cost-detail" hidden><summary>Maliyet ayrıntısı</summary><p class="ob-cost-copy"></p></details><section class="ob-recovery" hidden><p>Önceki sonuçlar ve ayrılmış maliyetler korunur. Yalnızca durmuş aşama için bir ek deneme yapılır. Normal maliyet hedefi 30–40 TL’dir; toplam 50 TL üst sınırı korunur. Kalan tutar araştırmanın tamamlanmasına yetmeyebilir.</p><button type="button" class="ob-retry">Kalan bütçeyle yeniden dene</button></section><section class="ob-continuation" hidden><p>Doğrulanan bulgular ve görüşme bilgileriyle teklif hazırlığına geçebilirsin.</p><button type="button" class="ob-continue">Mevcut bilgilerle teklife devam et</button></section><section class="ob-gap-completion" hidden><p></p><button type="button" class="ob-complete-gaps">Sadece eksik kalan kısımları tamamla</button></section><section class="ob-service-selection" hidden><h3>Teklife dahil edilecek hizmetleri seç</h3><p class="ob-hint">Her alternatifte veya ayda yalnızca seçtiğin maliyetler hesaplanır. Account ve Growth otomatik eklenmez. Proje bedelleri retainer’dan ayrı gösterilir.</p><fieldset class="ob-monthly-fieldset"><legend>Fiyatlandırma</legend><label class="ob-monthly-choice"><input type="checkbox" class="ob-monthly-toggle"> Ay bazlı fiyatlandır</label><p class="ob-hint">Seçili değilse mevcut iki alternatif hesaplanır. Seçildiğinde hizmet ve projeleri ilgili aylara ekleyebilirsin.</p><div class="ob-standard-editor"></div><div class="ob-monthly-editor" hidden></div><p class="ob-monthly-error ob-error" role="alert"></p></fieldset></section><section class="ob-proposal-controls" hidden><h3>Başlangıç planı</h3><label>Çalışma modu <select class="ob-plan-mode"><option value="growth">Growth</option><option value="operations">Operasyon</option><option value="manual">Manuel</option></select></label><p>Growth modunda strateji adımları seçili Growth hizmetlerine göre planlanır. Operasyon planı seçili hizmetlere dayanır. Manuel adımları sen belirlersin.</p><label class="ob-manual-label" hidden>Manuel adımlar: her satırda zaman | adım<textarea class="ob-manual-steps" maxlength="2500" placeholder="İlk hafta | Erişimlerin alınması"></textarea></label></section><section class="ob-bhs-calendar" hidden><label class="ob-monthly-choice"><input type="checkbox" class="ob-bhs-calendar-toggle"> BHS aksiyon planını teklif takvimine ekle</label><p class="ob-hint">Seçtiğin hizmetlerle eşleşen aksiyonlar takvime eklenir.</p></section><section class="ob-proposal" hidden></section><div class="ob-approval" hidden><label><input type="checkbox" class="ob-logo-approved"> Logoyu teklif üzerinde kontrol ettim; görünümü ve yerleşimi uygun.</label><label><input type="checkbox" class="ob-scope-approved"> Kapsamı, iki alternatifin aylık bedellerini ve başlangıç planını kontrol ettim.</label><p class="ob-save-status" role="status"></p></div><section class="ob-pricing ob-audit-report" aria-label="Fiyat alternatifleri" hidden></section><div class="ob-audit-report ob-research-report"></div><details class="ob-brief-details"><summary>Analize iletilen brief</summary><dl class="ob-review-data"></dl></details>
+          <span class="ob-review-tag">ÖN BHS ARAŞTIRMASI</span><h2 id="ob-review-title" tabindex="-1">Araştırma hazırlanıyor</h2><p class="ob-review-notice" role="status"></p><p class="ob-research-website ob-hint" hidden></p><button type="button" class="ob-confirm-website" hidden>Adresi doğruladım, BHS’yi başlat</button><p class="ob-draft-cost ob-hint" hidden></p><details class="ob-cost-detail" hidden><summary>Maliyet ayrıntısı</summary><p class="ob-cost-copy"></p></details><section class="ob-recovery" hidden><p>Önceki sonuçlar ve ayrılmış maliyetler korunur. Yalnızca durmuş aşama için bir ek deneme yapılır. Normal maliyet hedefi 30–40 TL’dir; toplam 50 TL üst sınırı korunur. Kalan tutar araştırmanın tamamlanmasına yetmeyebilir.</p><button type="button" class="ob-retry">Kalan bütçeyle yeniden dene</button></section><section class="ob-continuation" hidden><p>Doğrulanan bulgular ve görüşme bilgileriyle teklif hazırlığına geçebilirsin.</p><button type="button" class="ob-continue">Mevcut bilgilerle teklife devam et</button></section><section class="ob-gap-completion" hidden><p></p><button type="button" class="ob-complete-gaps">Sadece eksik kalan kısımları tamamla</button></section><section class="ob-service-selection" hidden><h3>Teklife dahil edilecek hizmetleri seç</h3><p class="ob-hint">Her alternatifte veya ayda yalnızca seçtiğin maliyetler hesaplanır. Account ve Growth otomatik eklenmez. Proje bedelleri retainer’dan ayrı gösterilir.</p><fieldset class="ob-monthly-fieldset"><legend>Fiyatlandırma</legend><label class="ob-monthly-choice"><input type="checkbox" class="ob-monthly-toggle"> Ay bazlı fiyatlandır</label><p class="ob-hint">Seçili değilse mevcut iki alternatif hesaplanır. Seçildiğinde hizmet ve projeleri ilgili aylara ekleyebilirsin.</p><div class="ob-standard-editor"></div><div class="ob-monthly-editor" hidden></div><p class="ob-monthly-error ob-error" role="alert"></p></fieldset></section><section class="ob-proposal-controls" hidden><h3>Başlangıç planı</h3><label>Çalışma modu <select class="ob-plan-mode"><option value="growth">Growth</option><option value="operations">Operasyon</option><option value="manual">Manuel</option></select></label><p>Growth modunda strateji adımları seçili Growth hizmetlerine göre planlanır. Operasyon planı seçili hizmetlere dayanır. Manuel adımları sen belirlersin.</p><label class="ob-manual-label" hidden>Manuel adımlar: her satırda zaman | adım<textarea class="ob-manual-steps" maxlength="2500" placeholder="İlk hafta | Erişimlerin alınması"></textarea></label></section><section class="ob-bhs-calendar" hidden><label class="ob-monthly-choice"><input type="checkbox" class="ob-bhs-calendar-toggle"> BHS aksiyon planını teklif takvimine ekle</label><p class="ob-hint">Seçtiğin hizmetlerle eşleşen aksiyonlar takvime eklenir.</p>
+          <label class="ob-monthly-choice"><input type="checkbox" class="ob-claude-roadmap" aria-describedby="ob-roadmap-hint" autocomplete="off"> Claude ile markaya özel detaylı yol haritası oluştur</label>
+          <p class="ob-hint" id="ob-roadmap-hint"></p></section><section class="ob-proposal" hidden></section><div class="ob-approval" hidden><label><input type="checkbox" class="ob-logo-approved"> Logoyu teklif üzerinde kontrol ettim; görünümü ve yerleşimi uygun.</label><label><input type="checkbox" class="ob-scope-approved"> Kapsamı, iki alternatifin aylık bedellerini ve başlangıç planını kontrol ettim.</label><p class="ob-save-status" role="status"></p></div><section class="ob-pricing ob-audit-report" aria-label="Fiyat alternatifleri" hidden></section><div class="ob-audit-report ob-research-report"></div><details class="ob-brief-details"><summary>Analize iletilen brief</summary><dl class="ob-review-data"></dl></details>
         </section>
       </div>
       <footer class="ob-footer"><p>${window.PipelineOfferPersistence?'Kalıcı test alanı · Gerçek Pipeline verileri kullanılmaz.':'Önizleme: Düzenlemeler kaydedilmez.'}</p><div><button type="button" class="ob-back">Karta dön</button><button type="submit" form="offer-brief-form" class="ob-next">BHS Analizini Hazırla</button><button type="button" class="ob-price" hidden>Fiyat Alternatiflerini Hesapla</button><button type="button" class="ob-services-edit" hidden>Hizmet seçimlerini düzenle</button><button type="button" class="ob-compose" hidden>Teklif Taslağını Oluştur</button><button type="button" class="ob-save" hidden>Teklifi Kaydet</button><button type="button" class="ob-publish" hidden>${window.PipelineOfferPersistence?'Test müşteri bağlantısını oluştur':'Müşteri Bağlantısını Yayınla'}</button><button type="button" class="ob-resume" hidden>Araştırmaya devam et</button><button type="button" class="ob-edit" hidden>Bilgileri düzenle</button></div></footer>`;
@@ -108,6 +110,19 @@
 
     let monthlyEditor=null,standardPicker=null,selectionLoading=null;
     const bhsCalendarChoice=dialog.querySelector('.ob-bhs-calendar'),bhsCalendarToggle=dialog.querySelector('.ob-bhs-calendar-toggle');
+    const roadmapToggle=dialog.querySelector('.ob-claude-roadmap');
+    function updateRoadmap(){
+      const manual=draft.pricing?.data.pricingMode!=='monthly'&&dialog.querySelector('.ob-plan-mode').value==='manual';
+      const audit=draft.audit?.data;
+      const incomplete=audit?.researchReuse?.contextNeedsConfirmation||audit?.quality?.contentComplete===false||audit?.researchContinuity?.status==='unavailable';
+      roadmapToggle.disabled=Boolean(manual||incomplete);
+      if(roadmapToggle.disabled)roadmapToggle.checked=false;
+      if(roadmapToggle.checked)bhsCalendarToggle.checked=false;
+      bhsCalendarToggle.disabled=roadmapToggle.checked;
+      dialog.querySelector('#ob-roadmap-hint').textContent=manual?'Manuel adımlar korunur. Claude için Growth veya Operasyon seç.':
+       incomplete?'Detaylı yol haritası için BHS’yi tamamla ve marka bağlamını doğrula.':
+       'BHS ve seçili hizmetlerden aşamalar, aksiyonlar, çıktılar ve ölçümler oluşturur. Bu seçenek BHS takviminin yerini alır. Ayrı bütçe sınırı 10 TL.';
+    }
     const monthlyToggle=dialog.querySelector('.ob-monthly-toggle'),monthlyBox=dialog.querySelector('.ob-monthly-editor'),standardBox=dialog.querySelector('.ob-standard-editor'),monthlyError=dialog.querySelector('.ob-monthly-error');
     function invalidatePricing(){
       if(task?.kind==='pricing'||task?.kind==='proposal')stopTask();
@@ -454,6 +469,7 @@
       const box=dialog.querySelector('.ob-pricing'),data=result.data;box.replaceChildren();box.hidden=false;
       const add=(tag,text,parent=box)=>{const node=document.createElement(tag);node.textContent=text;parent.appendChild(node);return node;};
       const monthly=data.pricingMode==='monthly';
+      roadmapToggle.checked=false;updateRoadmap();
       bhsCalendarChoice.hidden=data.quote?.status==='pending';
       add('h3',monthly?'Ay bazlı hizmet bedelleri':'Aylık fiyat alternatifleri');
       if(data.quote?.status==='ready'){const fx=data.quote.exchangeRate;add('p','Sabit teklif kuru: 1 USD = '+fx.rate+' TL · TCMB '+fx.publishedAt+'. Gönderilmiş teklifin tutarı kur değişikliğiyle güncellenmez.');}
@@ -523,8 +539,9 @@
       finally{if(task===current)task=null;button.disabled=false;}
     });
 
-    dialog.querySelector('.ob-plan-mode').addEventListener('change',e=>{dialog.querySelector('.ob-manual-label').hidden=e.target.value!=='manual';invalidateProposal();});
+    dialog.querySelector('.ob-plan-mode').addEventListener('change',e=>{dialog.querySelector('.ob-manual-label').hidden=e.target.value!=='manual';updateRoadmap();invalidateProposal();});
     dialog.querySelector('.ob-manual-steps').addEventListener('input',invalidateProposal);
+    roadmapToggle.addEventListener('change',()=>{updateRoadmap();invalidateProposal();});
     bhsCalendarToggle.addEventListener('change',invalidateProposal);
     function invalidateProposal(){if(task?.kind==='proposal')stopTask();draft.proposal=null;draft.saveProof=null;draft.saved=null;for(const cls of ['ob-proposal','ob-approval','ob-save','ob-publish'])dialog.querySelector('.'+cls).hidden=true;dialog.querySelector('.ob-compose').hidden=!draft.pricing||draft.pricing.data.quote?.status==='pending';}
     dialog.querySelector('.ob-compose').addEventListener('click',async()=>{
@@ -537,15 +554,16 @@
       if(typeof window.PipelineProposalRequest!=='function'){notice.textContent='Teklif servisi bu ortamda bağlı değil.';return;}
       const monthly=draft.pricing.data.pricingMode==='monthly';
       const planMode=monthly?'operations':dialog.querySelector('.ob-plan-mode').value;
-      const bhsCalendar=bhsCalendarToggle.checked;
+      const claudeRoadmap=roadmapToggle.checked&&!roadmapToggle.disabled;
+      const bhsCalendar=!claudeRoadmap&&bhsCalendarToggle.checked;
       const manualSteps=dialog.querySelector('.ob-manual-steps').value.split('\n').filter(x=>x.trim()).map(line=>{const i=line.indexOf('|');return {time:i<0?'':line.slice(0,i).trim(),title:i<0?line:line.slice(i+1).trim()};});
       if(planMode==='manual'&&(!manualSteps.length||manualSteps.some(s=>!s.title||!s.time))){notice.textContent='Her manuel adımı zaman | adım biçiminde gir.';return;}
-      const payload={context:{leadId:source.leadId,spaceId:source.spaceId},brief:Object.fromEntries(fields.map(key=>[key,draft[key]])),audit:draft.audit,pricing:draft.pricing,proposalProof:draft.proposalProof,logo:draft.logo.verifiedData,logoBackground:draft.logo.placement?.background||draft.logo.verifiedData?.candidates?.[0]?.placement?.background||'#ffffff',planMode,manualSteps,...(bhsCalendar?{bhsCalendar:true}:{})};
+      const payload={context:{leadId:source.leadId,spaceId:source.spaceId},brief:Object.fromEntries(fields.map(key=>[key,draft[key]])),audit:draft.audit,pricing:draft.pricing,proposalProof:draft.proposalProof,logo:draft.logo.verifiedData,logoBackground:draft.logo.placement?.background||draft.logo.verifiedData?.candidates?.[0]?.placement?.background||'#ffffff',planMode,manualSteps,...(bhsCalendar?{bhsCalendar:true}:{}),...(claudeRoadmap?{claudeRoadmap:true}:{})};
       const current={kind:'proposal',payload,stopped:false,ticket:null};task=current;button.disabled=true;
       try{
         let action='start';const requestId=crypto.randomUUID();
         for(;;){
-          notice.textContent=draft.language==='en'?'İngilizce teklif hazırlanıyor; mevcut BHS, fiyatlar ve logo korunuyor…':'Görüşme kapsamı, mevcut BHS, aylık bedeller ve logo teklif şablonuna yerleştiriliyor…';
+          notice.textContent=claudeRoadmap?'Teklif ve markaya özel Claude yol haritası hazırlanıyor…':draft.language==='en'?'İngilizce teklif hazırlanıyor; mevcut BHS, fiyatlar ve logo korunuyor…':'Görüşme kapsamı, mevcut BHS, aylık bedeller ve logo teklif şablonuna yerleştiriliyor…';
           const response=await window.PipelineProposalRequest({...payload,action,requestId,...(current.ticket?{ticket:current.ticket}:{})});
           if(response.ticket)current.ticket=response.ticket;
           if(current.stopped){if(current.ticket)window.PipelineProposalRequest({...payload,action:'cancel',ticket:current.ticket}).catch(()=>{});return;}
@@ -562,12 +580,18 @@
               try{planReviewNotice=(await import('/offers/implementation-review.mjs')).implementationReviewNotice(response.draftPlanReview);}
               catch{planReviewNotice='Planın doğrulama ayrıntıları yüklenemedi; uygulama adımlarını kontrol et.';}
             }
+            const info=response.roadmap;
+            const roadmapNotice=!claudeRoadmap?'':info?.status==='applied'?' Claude yol haritası hazır.':
+             (info?.status==='budget'?' Yol haritası bütçesi yetersiz.':info?.status==='insufficient'?' BHS verileri yol haritası için yetersiz.':
+              info?.status==='invalid'?' Claude yanıtı kapsam veya içerik kontrolünden geçmedi.':
+              info?.status==='unconfigured'?' Claude bağlantısı yapılandırılmamış.':' Claude yol haritası oluşturulamadı veya doğrulanamadı.')+' Mevcut başlangıç planı korundu.';
+            const roadmapCost=info?.cost?' Yol haritası kullanımı ve rezervi '+formatMoney(info.cost.chargedKurus/100)+' / '+formatMoney(info.cost.capKurus/100)+'.':'';
             const calendarApplied=bhsCalendar&&Object.values(response.result.data.plans).some(plan=>plan.steps.some(step=>step.bhsActions?.some(action=>action.recommendation)));
             const calendarNotice=bhsCalendar?(calendarApplied?' BHS önerileri teklif takvimine eklendi.':' Seçili hizmetlerle eşleşen BHS önerisi bulunamadı.'):'';
             dialog.querySelector('#ob-review-title').textContent='Teklif taslağı hazır';notice.textContent=(draft.audit?.data.researchContinuity?.notice||'')+
              (response.draftPlanStatus==='standard'?' Brief’e özgü uygulama planı doğrulanamadı. Seçili hizmetlerin başlangıç planı gösteriliyor.':'')+
              (response.draftPlanStatus==='bhs_retained'&&!calendarApplied?' Seçili kapsama uygun BHS pilotları ve ölçümleri planda yer alıyor.':'')+
-             calendarNotice+
+             calendarNotice+roadmapNotice+roadmapCost+
              (response.draftPlanStatus==='partial'?' Brief’e özgü uygulama planının bir kısmı doğrulandı. Diğer adımları kontrol et.':'')+
              (planReviewNotice?' '+planReviewNotice:'')+
              ' Logo, kapsam ve planı bu teklif üzerinde kontrol et. '+(existingOffer?'Yeni teklif ayrı kaydedilir; mevcut teklif ve kart değeri korunur.':'Kaydetme, kart değerini önerilen aylık bedele günceller.');

@@ -7,14 +7,23 @@ import chromium from '@sparticuz/chromium';
 import {chooseCost} from './helpers/cost-picker.mjs';
 const launch=()=>playwright.launch({args:chromium.args.filter(a=>!['--disable-web-security','--single-process'].includes(a)),executablePath:process.env.LOGO_TEST_CHROMIUM,headless:true});
 const screenshotDir=path.resolve('../qa/all-costs');
-async function setup(browser,width,currency='TRY',{height=960,hasTouch=false,fallbackPicker=false,query=''}={}){
+async function setup(browser,width,currency='TRY',{height=960,hasTouch=false,fallbackPicker=false,query='',completedBhs=false}={}){
  const page=await browser.newPage({viewport:{width,height},hasTouch}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  if(fallbackPicker)await page.addInitScript(()=>Object.defineProperty(HTMLElement.prototype,'showPopover',{value:undefined}));
  await page.route('**/*',async route=>{const u=new URL(route.request().url());assert.equal(u.origin,'https://preview.vercel.app');assert.ok(!u.pathname.startsWith('/api/'),'no real API calls in synthetic preview');try{await route.fulfill({contentType:{'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png'}[path.extname(u.pathname)],body:await readFile(path.join(process.cwd(),'public',u.pathname))});}catch{await route.fulfill({status:404,body:'Missing review file'});}});
  await page.goto('https://preview.vercel.app/offers/monthly-review.html'+query);await page.waitForFunction(()=>window.monthlyReviewReady===true);
  page.setDefaultTimeout(10000);
+ if(completedBhs)await page.evaluate(()=>{
+  const audit=window.PipelineAuditRequest;
+  window.PipelineAuditRequest=async input=>{
+   const res=await audit(input);
+   res.result.data.quality.contentComplete=true;
+   return res;
+  };
+ });
  const before=await page.evaluate(()=>({rows:structuredClone(reviewRows),lead:structuredClone(reviewLead)}));
  await page.locator('.offer-create').click();assert.equal(await page.locator('.ob-service-selection').isVisible(),false);
+ if(completedBhs)await page.locator('[name=bhsMode][value=new]').check();
  if(query==='?saved-bhs'){
   await page.locator('#ob-segment').selectOption('corporate');
   await page.locator('#ob-website').fill('example.com');
@@ -101,6 +110,7 @@ test('the calendar checkbox is optional in retainer and month-by-month proposals
   }
   await page.locator('.ob-price').click();
   await toggle.waitFor();
+  assert.equal(await page.locator('.ob-claude-roadmap').isEnabled(),false);
   assert.equal(await toggle.isChecked(),false);
   await page.locator('.ob-compose').click();await page.locator('.ob-proposal:not([hidden])').waitFor();
   const plainPrices=await page.locator('.so-options').textContent();
@@ -249,5 +259,59 @@ test('desktop/mobile: first alternative copy is explicit, custom costs remain ed
   const {page,errors}=await setup(browser,width);await chooseCost(page,growth,'account');await chooseCost(page,growth,'growth_consultant');await page.locator(ops).getByRole('button',{name:'İlk alternatifin maliyetlerini kopyala'}).click();assert.equal(await page.locator(ops+' .ob-service-row').count(),2);
   await chooseCost(page,'.ob-standard-editor','project_app');await page.locator('.ob-price').click();await page.locator('.ob-monthly-error').filter({hasText:'maliyet gir'}).waitFor();await page.locator('[data-custom-cost=project_app]').fill('12345.67');await compose(page);assert.match(await page.locator('.so-project-total').textContent(),/24.691,34/);
   await page.locator('.ob-services-edit').click();for(const service of ['account','growth_consultant'])await page.locator(ops+' [data-service-id="'+service+'"]').getByRole('button',{name:/kaldır/}).click();await page.locator('.ob-standard-editor [data-service-id=project_app]').getByRole('button',{name:/kaldır/}).click();await compose(page);assert.equal(await page.locator('.so-option').nth(1).isDisabled(),true);assert.match(await page.locator('.so-option').nth(1).textContent(),/kapsamı seçilmedi/);assert.equal(await page.locator('.so-option').first().getAttribute('aria-pressed'),'true');assert.deepEqual(errors,[]);await page.close();
+ }}finally{await browser.close();}
+});
+
+test('Claude roadmap is opt-in, distinct from calendar and manual plans, responsive and reversible',{skip:!process.env.LOGO_TEST_CHROMIUM},async()=>{
+ const browser=await launch();
+ try{for(const [width,monthly] of [[1280,false],[390,true]]){
+  const {page,errors}=await setup(browser,width,'TRY',{completedBhs:true});
+  const calendar=page.locator('.ob-bhs-calendar-toggle'),roadmap=page.locator('.ob-claude-roadmap');
+  if(monthly){
+   await page.locator('.ob-monthly-toggle').check();
+   await chooseCost(page,'[data-month="1"]','account');
+   await page.getByRole('button',{name:'Ay ekle',exact:true}).click();
+   await chooseCost(page,'[data-month="2"]','email_marketing');
+  }else{
+   await chooseCost(page,growth,'email_marketing');
+   await chooseCost(page,ops,'b2b');
+  }
+  await page.locator('.ob-price').click();await roadmap.waitFor();
+  assert.equal(await roadmap.isChecked(),false);
+  await calendar.check();await roadmap.check();
+  assert.equal(await calendar.isChecked(),false);assert.equal(await calendar.isEnabled(),false);
+  if(!monthly){
+   await page.selectOption('.ob-plan-mode','manual');assert.equal(await roadmap.isEnabled(),false);
+   assert.equal(await roadmap.isChecked(),false);assert.equal(await calendar.isEnabled(),true);
+   await page.selectOption('.ob-plan-mode','growth');await roadmap.check();
+  }
+  await page.evaluate(()=>{
+   const compose=window.PipelineProposalRequest;
+   window.PipelineProposalRequest=async input=>{
+    const res=await compose(input);
+    if(input.claudeRoadmap){
+     res.roadmap={status:'applied',cost:{chargedKurus:120,capKurus:1000}};
+     for(const plan of Object.values(res.result.data.plans))for(const step of plan.steps){
+      step.roadmap={reason:'Ürün talebinin kaynağını doğrulamak',actions:['Talepleri ayır','Kayıtları karşılaştır'],deliverable:'Kanal raporu'};
+      step.measurement='Doğrulanmış talep sayısı';
+     }
+    }
+    return res;
+   };
+  });
+  const preview=async()=>{await page.locator('.ob-compose').click();await page.locator('.ob-proposal:not([hidden])').waitFor();};
+  await preview();
+  assert.match(await page.locator('.ob-review-notice').textContent(),/Claude yol haritası hazır/);
+  assert.equal(await page.locator('.so-roadmap>.so-step[open]').count(),1);
+  const second=page.locator('.so-roadmap>.so-step').nth(1);
+  await second.locator('summary').first().click();
+  assert.equal(await second.locator('li').count(),2);
+  assert.match(await second.textContent(),/Kanal raporu/);
+  assert.ok(await page.locator('.so-roadmap').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if(!monthly)await page.locator('.so-option').nth(1).click();
+  await roadmap.uncheck();await preview();
+  assert.equal(await page.locator('.so-roadmap').count(),0);
+  assert.deepEqual(await page.evaluate(()=>reviewCalls.filter(c=>c.proposalProof).map(c=>[!!c.claudeRoadmap,!!c.bhsCalendar])),[[true,false],[false,false]]);
+  assert.deepEqual(errors,[]);await page.close();
  }}finally{await browser.close();}
 });

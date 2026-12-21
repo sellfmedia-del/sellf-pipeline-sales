@@ -179,9 +179,25 @@ const template="<div class=\"so-shell\">\n<header class=\"so-header\"><div class
    const list=$('#so-service-list');list.replaceChildren();
    selected.services.forEach((s,i)=>{const box=add('div','',list,'so-service'),b=add('button','✓ '+s.name+' +',box);b.type='button';b.setAttribute('aria-expanded','false');const p=add('p',s.description,box);p.hidden=true;p.id='so-service-'+i;b.setAttribute('aria-controls',p.id);b.addEventListener('click',()=>{p.hidden=!p.hidden;b.setAttribute('aria-expanded',String(!p.hidden));});});
    const track=$('#so-track');track.replaceChildren();
+   const detailed=data.plans[id].steps.some(step=>step.roadmap);
+   track.classList.toggle('so-roadmap',detailed);
+   if(detailed||$('.so-process h2').dataset.roadmap){
+    const heading=$('.so-process h2');
+    if(!heading.dataset.roadmap)heading.dataset.roadmap=heading.textContent;
+    heading.textContent=detailed?(english?'Implementation roadmap':'Uygulama yol haritası'):heading.dataset.roadmap;
+   }
    const planEvidence=implementationEvidence(data,data.plans[id].steps);
    data.plans[id].steps.forEach((s,index)=>{
-    const item=add('div','',track,'so-step');add('span',s.time,item);add('strong',s.title,item);
+    const item=add(s.roadmap?'details':'div','',track,'so-step');
+    const header=s.roadmap?add('summary','',item):item;
+    add('span',s.time,header);add('strong',s.title,header);
+    if(s.roadmap){
+     item.open=index===0;
+     add('p',s.roadmap.reason,item);
+     const actions=add('ul','',item);
+     for(const action of s.roadmap.actions)add('li',action,actions);
+     add('small',(english?'Deliverable · ':'Beklenen çıktı · ')+s.roadmap.deliverable,item);
+    }
     if(s.measurement)add('small',(english?'Measure · ':'Ölçüm · ')+s.measurement,item);
     for(const action of s.bhsActions||[]){
      const label=action.recommendation?(english?'BHS recommendation':'BHS önerisi'):(english?'BHS pilot':'BHS pilotu');

@@ -23,7 +23,7 @@ const proposalErrors={
  scope:'Teklif kapsamını veya manuel başlangıç planını kontrol et.',
  composition:'Teklif belgesi oluşturulamadı. Mevcut BHS ve fiyat kaydı korunuyor.'
 };
-export function createProposalHandler({getProvider=null,getSecret=offerGeminiKey,getLedger=draftBudgetFor,getProviders=createBoundedProviders,now=Date.now,logger=console}={}){
+export function createProposalHandler({getProvider=null,generateRoadmap,getSecret=offerGeminiKey,getLedger=draftBudgetFor,getProviders=createBoundedProviders,now=Date.now,logger=console}={}){
  const starts=new Map();
  return async(req,res)=>{
   res.setHeader('Cache-Control','private, no-store');res.setHeader('X-Robots-Tag','noindex, nofollow');
@@ -39,6 +39,7 @@ export function createProposalHandler({getProvider=null,getSecret=offerGeminiKey
    await authorizeProduction(req);
    stage='request';
    if(Number(req.headers['content-length'])>4200000)throw Error();
+   const roadmapDeadline=Date.now()+270000;
    const body=typeof req.body==='string'?JSON.parse(req.body):req.body;
    if(!body||JSON.stringify(body).length>4200000)throw Error();
    stage='brief';
@@ -59,7 +60,10 @@ export function createProposalHandler({getProvider=null,getSecret=offerGeminiKey
    stage='scope';
    const context={leadId:body.context?.leadId,spaceId:body.context?.spaceId};
    if(Object.values(context).some(v=>typeof v!=='string'||!v||v.length>200))throw Error();
-   const language=proposalLanguage(body.brief?.language),plan=normalizePlan(body),inputHash=compositionHash(brief,body.audit,body.pricing,logo,{...plan,context,logoBackground:body.logoBackground,language});
+   const language=proposalLanguage(body.brief?.language),plan=normalizePlan(body);
+   const roadmap=body.claudeRoadmap===true;
+   if(roadmap&&(getProvider||plan.mode==='manual'||plan.bhsCalendar))throw Error();
+   const inputHash=compositionHash(brief,body.audit,body.pricing,logo,{...plan,context,logoBackground:body.logoBackground,language,...(roadmap?{claudeRoadmap:true}:{})});
    const claims={...context,briefHash:hash,auditHash:approval.auditHash,pricingHash:approval.pricingHash,inputHash,...(approval.sourceOfferId?{sourceOfferId:approval.sourceOfferId}:{})};
    if(!getProvider){
     if(!approval.budgetLeadId||approval.budgetLeadId!==context.leadId||body.action!=='start')throw Error();
@@ -107,9 +111,28 @@ export function createProposalHandler({getProvider=null,getSecret=offerGeminiKey
        status:'rejected',reasons:[{code:error.code==='budget_limit'?'budget_limit':'generation_unavailable'}]}))};
      }
     }
+    let roadmapInfo;
+    if(roadmap){
+     roadmapInfo={status:'fallback'};
+     try{
+      const {enrichRoadmap,generateRoadmap:writeRoadmap}=await import('../src/proposal/claude-roadmap.mjs');
+      const scope=digest(['proposal-roadmap-v1',approval.budgetResearchRunId??null,approval.sourceOfferId??null]);
+      const {data,status,cost}=await enrichRoadmap({document:result.data,implementation,audit:body.audit.data,language,
+       openLedger:()=>getLedger(req,res,context.leadId,{scope}),
+       generate:generateRoadmap??((ledger,input,lang)=>writeRoadmap(ledger,input,lang,{deadline:roadmapDeadline}))});
+      if(data){
+       const candidate={...result,data};
+       assertResult('proposal',candidate);
+       result=candidate;
+       draftPlanStatus='brief_linked';
+       draftPlanReview=undefined;
+      }
+      roadmapInfo={status,...(cost?{cost}:{})};
+     }catch{logFailure('proposal_roadmap_unavailable');}
+    }
     const envelope={...result,stage:'proposal',engineVersion:proposalEngine.version,inputHash,runId:randomUUID()};assertResult('proposal',envelope);
     return res.status(200).json({phase:'complete',result:envelope,...(draftCost?.capKurus===draftBudgetCapKurus?{draftCost}:{}),
-     ...(draftPlanStatus?{draftPlanStatus}:{}),...(draftPlanReview?{draftPlanReview}:{}),saveProof:codec.encode({kind:'proposal_ready',createdAt:now(),...claims,proposalHash:digest(envelope)},session,host)});
+     ...(roadmapInfo?{roadmap:roadmapInfo}:{}),...(draftPlanStatus?{draftPlanStatus}:{}),...(draftPlanReview?{draftPlanReview}:{}),saveProof:codec.encode({kind:'proposal_ready',createdAt:now(),...claims,proposalHash:digest(envelope)},session,host)});
    }
    if(language!=='tr')throw Error('İngilizce teklif için bütçeli çeviri gerekli.');
    const provider=getProvider();
