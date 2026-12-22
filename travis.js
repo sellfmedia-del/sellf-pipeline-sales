@@ -4,6 +4,7 @@ const client = window.supabase.createClient(
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd4bmdtcWV3c2tocmJ4cW1ucHBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5NzI0ODYsImV4cCI6MjA5MzU0ODQ4Nn0.SuFoGMZFzD_Rc-FZkg1OQDZqQE_8v1H51BDYvg4LRW0'
 );
 
+const demo = false;
 const view = { spaces: [], columns: [], leads: [], research: [], evidence: [], interactions: [], activeSpace: null, openLead: null, role: null };
 const $ = id => document.getElementById(id);
 const state = (message, error = false) => { $('travis-state').textContent = message; $('travis-state').classList.toggle('error', error); };
@@ -48,7 +49,7 @@ function render() {
     sidebar.append(row);
   });
   $('travis-title').textContent = view.spaces.find(s => s.id === view.activeSpace)?.name || 'Intent Motoru';
-  const leads = view.leads.filter(l => l.space_id === view.activeSpace && l.review_status !== 'rejected');
+  const leads = view.leads.filter(l => l.space_id === view.activeSpace && l.review_status !== 'rejected' && !(l.source_run_id && l.contact_status==='incomplete' && !l.contacts?.length));
   const rejectedCount = view.leads.filter(l => l.space_id === view.activeSpace && l.review_status === 'rejected').length;
   $('travis-rejected').hidden = rejectedCount === 0;
   $('travis-rejected').textContent = `Reddedilenler (${rejectedCount})`;
@@ -83,6 +84,8 @@ function render() {
       card.append(top, make('div', 'card-date', lead.country || ''));
       if (lead.review_status === 'pending') card.append(make('div', 'card-value', 'Onay bekliyor' + (lead.contact_status === 'incomplete' ? ' · Kontak eksik' : '')));
       const info = view.research.find(r => r.lead_id === lead.id);
+      const score = metadata(info)?.score;
+      if (score) card.append(make('div','intent-score',score+' / 100'));
       if (info?.timing_reason) card.append(make('div', 'card-value', info.timing_reason.slice(0, 95)));
       card.onclick = () => openLead(lead.id);
       cards.append(card);
@@ -147,6 +150,13 @@ function openLead(id) {
   section(left, 'Neden Sellf?', info?.fit_reason);
   section(left, 'Neden şimdi?', info?.timing_reason);
   section(left, 'Satış hipotezi', info?.hypothesis);
+  const details=metadata(info);
+  if (details) {
+    section(left,'Fırsat puanı · '+details.score+'/100','Sinyal '+details.points[0]+'/30 · İhtiyaç '+details.points[1]+'/25 · Bütçe '+details.points[2]+'/20 · Zaman '+details.points[3]+'/15 · Uyum '+details.points[4]+'/10');
+    section(left,'Kapasite tahmini',details.capacity);
+    section(left,'Karşı görüş',details.risk);
+    section(left,'İlk temas · '+details.role,details.approach);
+  }
   const sources = make('section', 'travis-section'); sources.append(make('h3', '', 'Doğrulanan kaynaklar'));
   view.evidence.filter(e => e.lead_id === id).forEach(e => {
     try {
@@ -174,9 +184,9 @@ function openLead(id) {
   });
   if (!(lead.contacts || []).length) contacts.append(make('p', '', 'Henüz doğrulanmış kişi yok.'));
   if (['TR', 'UK', 'US'].includes(lead.country) && lead.contact_status !== 'complete') {
-    const retry = make('button', 'btn', 'Kontakları otomatik yeniden ara'); retry.type = 'button';
+    const retry = make('button', 'btn', 'Apollo kayıtlarını kontrol et'); retry.type = 'button';
     retry.onclick = async () => {
-      retry.disabled = true; state('Apollo ve ZeroBounce ile kontak aranıyor…');
+      retry.disabled = true; state('Kayıtlı Apollo kişileri aranıyor…');
       try {
         const { data } = await client.auth.getSession();
         const response = await fetch('/api/travis-run', { method: 'POST',
@@ -192,6 +202,12 @@ function openLead(id) {
     contacts.append(retry);
   }
   right.append(contacts);
+  if (demo) {
+    right.append(make('p','travis-hint','Örnek kart · Kayıt ve gönderim kapalı.'));
+    body.append(left,right); modal.append(head,body);
+    $('travis-overlay').classList.add('open');
+    return;
+  }
 
   const columns = view.columns.filter(c => c.space_id === lead.space_id);
   if (lead.review_status === 'pending') {
@@ -278,33 +294,70 @@ $('travis-run').onclick = async () => {
   const button = $('travis-run'); button.disabled = true; $('travis-country').disabled = true;
   state($('travis-country').selectedOptions[0].textContent + ' için araştırma başlıyor…');
   try {
-    const { data: auth } = await client.auth.getSession();
-    const call = async body => {
-      const response = await fetch('/api/travis-run', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + auth.session.access_token },
-        body: JSON.stringify({ space_id: view.activeSpace, country, ...body })
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Araştırma tamamlanamadı');
-      return result;
+    $('run-detail').hidden=true;
+    $('run-result').textContent='Kaynaklar taranıyor…';
+    $('budget').textContent='Araştırma sınırı 10 TL';
+    if (demo) {
+      const data=await (await fetch('/api/travis-run?sample='+country)).json();
+      Object.assign(view,data.view);
+      render(); showReport(data.result);
+      return;
+    }
+    const space=view.activeSpace;
+    const call=async body=>{
+      const {data:auth}=await client.auth.getSession();
+      const response=await fetch('/api/travis-run',{method:'POST',
+        headers:{'Content-Type':'application/json', Authorization:'Bearer '+auth.session.access_token},
+        body:JSON.stringify({space_id:space,country,...body})});
+      const data=await response.json();
+      if (!response.ok) throw Error(data.error||'Araştırma tamamlanamadı');
+      return data;
     };
-    const staged = ['TR', 'UK', 'US'].includes(country);
-    let result = await call(staged ? { action: 'start' } : {});
-    if (staged) {
-      const phases = ['Gemini Google Search', 'Tavily', 'LinkedIn gönderileri',
-        'RSS ve sektör bültenleri', country === 'TR' ? 'KAP ve şirket duyuruları' : country + ' sektör ve şirket duyuruları',
-        'Claude intent değerlendirmesi', 'Kontaklar ve taslak kartlar'];
-      while (!result.completed) {
-        state((country === 'TR' ? 'Türkiye' : country) + ' araştırması · ' + (phases[result.phase] || 'Tamamlanıyor') +
-          ' (' + (result.phase + 1) + '/7)' + (result.phase === 6 ? ` · ${result.cursor || 0}/${result.candidate_count || '?'} aday` : '') + '…');
-        result = await call({ action: 'step', run_id: result.run_id });
-      }
+    const steps=['Kaynak taraması','Ön eleme ve marka doğrulama','Fırsat puanlama','Karar alıcı doğrulama'];
+    let result=await call({action:'start'});
+    while (!result.completed) {
+      state(steps[result.phase]+' · '+(result.phase+1)+'/4');
+      $('budget').textContent='Ayrılan '+money(result.kurus)+' / 10 TL';
+      $('run-result').textContent='Sekmeyi açık tutun. Kesilirse aynı ülkeyi seçerek devam edebilirsiniz.';
+      result=await call({action:'step',run_id:result.run_id,phase:result.phase});
     }
     await loadTravis();
-    state(staged ? (result.total_added + ' yeni taslak intent · ' + result.source_count + ' kaynak · ' +
-      (result.errors?.length ? 'Bazı kaynaklar alınamadı: ' + result.errors.join('; ') : 'Araştırma tamamlandı')) :
-      (result.added + ' yeni intent · ' + result.reviewed + ' kaynak incelendi · ' + (result.skipped_contacts || 0) + ' marka iki doğrulanmış kişi bulunamadığı için atlandı'));
-  } catch (error) { state(error.message, true); }
-  finally { button.disabled = false; $('travis-country').disabled = false; }
+    showReport(result);
+  } catch (error) {
+    state('Araştırma durdu',true);
+    $('run-result').textContent=error.message;
+  } finally {
+    button.disabled=false; $('travis-country').disabled=false;
+  }
 };
-loadTravis();
+
+function metadata(info) {
+  try {
+    const value=JSON.parse(info?.verification||'null');
+    return value?.version==='travis-10-v1'?value:null;
+  } catch { return null; }
+}
+const money=kurus=>(kurus/100).toFixed(2).replace('.',',')+' TL';
+function showReport(r) {
+  state(demo?'Örnek sonuç · Harcama yok':'Araştırma tamamlandı');
+  $('budget').textContent='Ayrılan '+money(r.kurus)+' / 10 TL';
+  $('run-result').textContent=r.source_count+' kaynak · '+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
+  const box=$('run-lines'); box.replaceChildren();
+  const line=s=>box.append(make('p','',s));
+  line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
+  const labels={news:'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude'};
+  line(Object.entries(r.reserved).map(([k,v])=>labels[k]+' '+money(v)).join(' · '));
+  if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
+  for (const [source,n] of Object.entries(r.yield_by_source)) line(source+' · '+n+' kart');
+  for (const w of r.watch) line('İzleme · '+w.company+' ('+w.score+'/100) · '+w.reason);
+  for (const message of new Set(r.warnings)) line(message);
+  $('run-detail').hidden=false;
+  $('run-detail').open=Boolean(r.warnings.length);
+}
+if (demo) {
+  document.querySelectorAll('.travis-switch').forEach(a=>a.remove());
+  $('travis-run').textContent='Örnek taramayı göster';
+  $('travis-title').textContent='Travis · Önizleme';
+  $('run-result').textContent='Yalnızca örnek veriler kullanılır. Herhangi bir harcama yapılmaz.';
+  state('Ülke seçin');
+} else loadTravis();

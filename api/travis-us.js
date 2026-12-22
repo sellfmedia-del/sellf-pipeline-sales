@@ -28,7 +28,7 @@ const field = (xml, tag) => decode(xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([
 const normalize = s => clean(s, 8000).toLocaleLowerCase('en-US').replace(/[^\p{L}\p{N}]/gu, '');
 // Selling in America alone does not establish that the buyer brand is American-origin.
 const US_LOCATIONS = 'Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|Boston|Chicago|Los Angeles|San Francisco|Seattle|Austin|Atlanta';
-const originClaim = fact => /\b(?:U\.?S\.?|United States|American)[- ](?:based|founded|headquartered|brand|company|manufacturer|retailer)\b|\b(?:headquartered|founded|based) in (?:the )?(?:U\.?S\.?|United States|America)\b/i.test(fact) ||
+export const originClaim = fact => /\b(?:U\.?S\.?|United States|American)[- ](?:based|founded|headquartered|brand|company|manufacturer|retailer)\b|\b(?:headquartered|founded|based) in (?:the )?(?:U\.?S\.?|United States|America)\b/i.test(fact) ||
   new RegExp(`\\b(?:${US_LOCATIONS})[- ]based\\b|\\b(?:founded|headquartered|based) in (?:${US_LOCATIONS})\\b`, 'i').test(fact);
 const strongSignal = c => c.confidence === 'high' && c.observation_type === 'dated_event' &&
   /(?:seeking|looking for|agency|partner|appointed|appoints|new ceo|new cmo|new managing director|launch|expansion)/i
@@ -338,7 +338,7 @@ export function createUSResearch(d) {
     usage.us_origin_verified = (usage.us_origin_verified || 0) + 1;
     return { url: source.url, fact: clean(found.quote, 300) };
   }
-  async function findContacts(c, usage, record = () => {}, allowAlternate = strongSignal(c)) {
+  async function findContacts(c, usage, record = (_stage, _error) => {}, allowAlternate = strongSignal(c)) {
     const name = clean(c.company, 120);
     const resolved = await officialDomain(name, usage).catch(e => { record('Domain ' + name, e); return null; });
     const supplied = String(c.domain || '').toLowerCase().replace(/^www\./, '');
@@ -591,5 +591,6 @@ export function createUSResearch(d) {
       cursor: state.cursor || 0, candidate_count: state.candidates?.length || 0,
       source_count: usage.source_count || 0, total_added: state.added || 0, ...result };
   }
-  return { step, enrichExisting, discoverDecisionMakers };
+  return { step, enrichExisting, discoverDecisionMakers,
+    feeds: () => FEEDS_US.map(async ([name,url]) => readXml(await feedRaw(url),name).slice(0,30)) };
 }

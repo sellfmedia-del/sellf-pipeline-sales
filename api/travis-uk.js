@@ -230,7 +230,7 @@ export function createUKResearch(d) {
     return profiles.find(p => p.kind === 'linkedin' && p.name && goodTitle(p.role) &&
       validUrl(p.source_url) && new URL(p.source_url).hostname.endsWith('linkedin.com')) || null;
   }
-  async function findContacts(c, usage, record = () => {}, allowAlternate = strongSignal(c)) {
+  async function findContacts(c, usage, record = (_stage, _error) => {}, allowAlternate = strongSignal(c)) {
     const name = clean(c.company, 120);
     const resolved = await officialDomain(name, usage).catch(e => { record('Domain ' + name, e); return null; });
     const supplied = String(c.domain || '').toLowerCase().replace(/^www\./, '');
@@ -459,5 +459,6 @@ export function createUKResearch(d) {
       cursor: state.cursor || 0, candidate_count: state.candidates?.length || 0,
       source_count: usage.source_count || 0, total_added: state.added || 0, ...result };
   }
-  return { step, enrichExisting, discoverDecisionMakers };
+  return { step, enrichExisting, discoverDecisionMakers,
+    feeds: () => FEEDS_UK.map(async ([name,url]) => readXml(await feedRaw(url),name).slice(0,30)) };
 }

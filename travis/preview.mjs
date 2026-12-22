@@ -1,0 +1,138 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { advance, version } from './engine.mjs';
+
+// Vercel's shared preview build deliberately omits Travis. Serve a self-contained
+// fixture only on this API's preview deployment, with no database or provider.
+export async function simulate(country, modify = (_io, _tables) => {}) {
+  const run = {
+    id: 'demo',
+    user_id: 'demo',
+    status: 'running',
+    started_at: new Date().toISOString(),
+    strategy: { version, phase: 0, target_country: country, space_id: 'sample' },
+    usage: {},
+  };
+  const tables = {
+    leads: [],
+    travis_leads: [],
+    travis_interactions: [],
+    travis_run_sources: [],
+    travis_research: [],
+    travis_evidence: [],
+    travis_columns: [
+      'Yeni Intent',
+      'İlk Temas',
+      'Toplantı Yapıldı',
+      'Teklif Aşamasında',
+      'Kazanıldı',
+      'Olumsuz',
+    ].map((title, sort_order) => ({ title, sort_order, id: String(sort_order), space_id: 'sample' })),
+  };
+  const db = async (path, options = {}) => {
+    const [name, query] = path.split('?');
+    if (!options.method) return name === 'travis_runs' ? [] : structuredClone(tables[name]);
+    const body = structuredClone(options.body);
+    if (name === 'travis_runs') {
+      Object.assign(run, body);
+      return [structuredClone(run)];
+    }
+    if (options.method === 'POST') tables[name].push(...[body].flat());
+    else
+      Object.assign(
+        tables[name].find((l) => query === 'id=eq.' + l.id),
+        body,
+      );
+    return [body];
+  };
+  const geography = { TR: 'Türkiye merkezli', UK: 'UK headquartered', US: 'American company' }[country];
+  const brands = ['LumaVale', 'TeraSlate', 'NoraBrook'];
+  const rows = brands.map((company, i) => ({
+    title: company + ' launch',
+    url: 'https://news.example/' + i,
+    published_date: new Date().toISOString().slice(0, 10),
+    source_type: 'rss',
+    content: company + ' is launching a new retail channel with 40 stores.',
+  }));
+  const io = {
+    rate: async () => 70,
+    feeds: () => [Promise.resolve(rows)],
+    search: async () => [],
+    linkedin: async () => [],
+    page: async (url) => brands.find((b) => url.toLowerCase().includes(b.toLowerCase())) + ' ' + geography,
+    screen: async () =>
+      brands.map((company, index) => ({ index, company, domain: company.toLowerCase() + '.example' })),
+    judge: async () =>
+      brands.map((company, index) => ({
+        index,
+        country,
+        match: true,
+        points: [
+          [27, 23, 15, 14, 9],
+          [22, 20, 13, 12, 9],
+          [16, 15, 10, 9, 7],
+        ][index],
+        confidence: 'high',
+        fact: company + ' is launching a new retail channel',
+        geography,
+        scale: 'with 40 stores',
+        signal: 'Yeni perakende kanalı açılıyor.',
+        need: 'Mağazalara yönlendirilen satışları ölçmek gerekebilir.',
+        why: 'Yerel performans kampanyaları ve CRM',
+        timing: 'Açılış öncesi ölçüm planı kurulabilir.',
+        risk: 'Mevcut ajansı olabilir.',
+        role: 'Marketing Director',
+        approach: 'Mağaza bazında artan satışları birlikte ölçmeyi önerin.',
+        capacity: '40 mağaza ölçek göstergesi. Bütçe bilinmiyor.',
+      })),
+    contacts: async (c, usage) => {
+      usage.matches += c.required;
+      return ['Ada Demo', 'Umut Demo'].slice(0, c.required).map((name, i) => ({
+        name,
+        email: 'demo' + i + '@' + c.domain,
+        role: i ? 'CEO' : 'Marketing Director',
+        verification: 'örnek veri',
+      }));
+    },
+  };
+  modify(io, tables);
+  let result;
+  for (let i = 0; i < 4 && run.status === 'running'; i++)
+    result = await advance(db, structuredClone(run), io);
+  return {
+    result,
+    view: {
+      leads: tables.travis_leads,
+      columns: tables.travis_columns,
+      research: tables.travis_research,
+      evidence: tables.travis_evidence,
+      spaces: [{ id: 'sample', name: 'Travis · Örnek' }],
+      activeSpace: 'sample',
+    },
+  };
+}
+
+export async function preview(req, res) {
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Önizlemede gerçek araştırma kapalı.' });
+  if (['TR', 'UK', 'US'].includes(req.query?.sample))
+    return res.status(200).json(await simulate(req.query.sample));
+  const [html, css, js] = await Promise.all([
+    readFile(join(process.cwd(), 'travis.html'), 'utf8'),
+    readFile(join(process.cwd(), 'travis.css'), 'utf8'),
+    readFile(join(process.cwd(), 'travis.js'), 'utf8'),
+  ]);
+  const marker = js.indexOf('const view =');
+  if (marker < 0) return res.status(500).end();
+  const script = 'const demo=true;const client=null;\n' + js.slice(marker);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+  );
+  return res.status(200).send(
+    html
+      .replace(/<script src="https:.*?<\/script>/, '')
+      .replace('<link rel="stylesheet" href="/travis.css">', () => '<style>' + css + '</style>')
+      .replace('<script src="/travis.js"></script>', () => '<script>' + script + '</script>'),
+  );
+}
