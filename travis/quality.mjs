@@ -1,4 +1,4 @@
-import { originClaim } from '../api/travis-us.js';
+import { originClaim } from './origin.cjs';
 
 export const trim = (s, n = 300) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
 export const key = (s) =>

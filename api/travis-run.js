@@ -3,11 +3,6 @@ import { isIP } from 'node:net';
 import { createTRResearch } from './travis-tr.js';
 import { createUKResearch } from './travis-uk.js';
 import { createUSResearch } from './travis-us.js';
-import { advance, report, version } from '../travis/engine.mjs';
-import { rateToday } from '../travis/budget.mjs';
-import { screen, judge, linkedin, contacts } from '../travis/providers.mjs';
-import { preview } from '../travis/preview.mjs';
-
 const countries = { TR:createTRResearch, UK:createUKResearch, US:createUSResearch };
 const clean = (value, limit = 700) => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
 const safeLink = value => { try { const u = new URL(value); if (!['https:', 'http:'].includes(u.protocol) || !u.hostname.endsWith('linkedin.com')) return ''; u.protocol = 'https:'; return u.href; } catch { return ''; } };
@@ -413,8 +408,9 @@ export async function officialDomain(company, usage) {
   return null;
 }
 
-// Preserve coverage of every hypothesis rather than letting the first queries fill all page slots.
+// Keep paid calls behind the server-side run checkpoint.
 export async function startStagedRun(query, jwt, userId, spaceId, countryCode, now = Date.now()) {
+  const { version } = await import('../travis/engine.mjs');
   const running = await query(`travis_runs?select=*&user_id=eq.${userId}&status=eq.running&limit=1`, jwt);
   let run = running[0];
   if (run && now - new Date(run.started_at).getTime() > 60 * 60 * 1000) {
@@ -433,8 +429,8 @@ export async function startStagedRun(query, jwt, userId, spaceId, countryCode, n
   return { run };
 }
 
-const io = {
-  rate: rateToday, page: pageText, screen, judge, linkedin, contacts,
+const adapters = {
+  page: pageText,
   feeds: country => countries[country]({}).feeds(),
   search: async (query, kind) => (await tavily(query, {tavily_credits:0}, kind==='news'?2:0, 30))
     .map(r=>({...r,published_date:r.search_date,source_type:kind==='news'?'tavily':'direct'}))
@@ -442,7 +438,11 @@ const io = {
 
 export default async function handler(req,res) {
   res.setHeader('Cache-Control','private, no-store');
-  if (process.env.VERCEL_ENV==='preview') return preview(req,res);
+  // Vercel emits CommonJS for .js endpoints. Keep native ESM import boundaries.
+  if (process.env.VERCEL_ENV==='preview') {
+    const { preview } = await import('../travis/preview.mjs');
+    return preview(req,res);
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST gerekli' });
   const countryCode = req.body?.country;
   if (typeof countryCode!=='string' || !Object.hasOwn(countries, countryCode)) return res.status(400).json({ error: 'Arama ülkesi seçilmeli: TR, UK veya US' });
@@ -456,6 +456,11 @@ export default async function handler(req,res) {
   if (!member.length) return res.status(403).json({ error: 'Travis erişimi yok' });
   const space = await sb('travis_spaces?select=id&id=eq.' + encodeURIComponent(req.body?.space_id || '') + '&limit=1', jwt);
   if (!space.length) return res.status(400).json({ error: 'Space bulunamadı' });
+  const [{ advance, report, version }, { rateToday }, providers] = await Promise.all([
+    import('../travis/engine.mjs'), import('../travis/budget.mjs'), import('../travis/providers.mjs')
+  ]);
+  const { screen, judge, linkedin, contacts } = providers;
+  const io = { ...adapters, rate: rateToday, screen, judge, linkedin, contacts };
   const db=(path,options={})=>sb(path,jwt,options);
   const { action,run_id,lead_id }=req.body;
   const validId=id=>typeof id==='string' && /^[0-9a-f-]{36}$/i.test(id);

@@ -1,3 +1,4 @@
+import { originClaim } from '../travis/origin.cjs';
 // United States-origin-only, checkpointed research pipeline. Manual Pipeline tables are read-only.
 import { appointmentEvidence, prioritizeAppointee } from './travis-appointment.js';
 const DAY = 86400000;
@@ -26,10 +27,6 @@ const freshDate = v => { const d = new Date(v); return Number.isFinite(d.getTime
 const decode = s => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const field = (xml, tag) => decode(xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i'))?.[1] || '');
 const normalize = s => clean(s, 8000).toLocaleLowerCase('en-US').replace(/[^\p{L}\p{N}]/gu, '');
-// Selling in America alone does not establish that the buyer brand is American-origin.
-const US_LOCATIONS = 'Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|Boston|Chicago|Los Angeles|San Francisco|Seattle|Austin|Atlanta';
-export const originClaim = fact => /\b(?:U\.?S\.?|United States|American)[- ](?:based|founded|headquartered|brand|company|manufacturer|retailer)\b|\b(?:headquartered|founded|based) in (?:the )?(?:U\.?S\.?|United States|America)\b/i.test(fact) ||
-  new RegExp(`\\b(?:${US_LOCATIONS})[- ]based\\b|\\b(?:founded|headquartered|based) in (?:${US_LOCATIONS})\\b`, 'i').test(fact);
 const strongSignal = c => c.confidence === 'high' && c.observation_type === 'dated_event' &&
   /(?:seeking|looking for|agency|partner|appointed|appoints|new ceo|new cmo|new managing director|launch|expansion)/i
     .test((c.evidence || []).map(e => e.fact).join(' '));

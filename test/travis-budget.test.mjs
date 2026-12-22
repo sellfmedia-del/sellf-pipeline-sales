@@ -308,3 +308,18 @@ test('wire requests use the same text as preflight and cannot start unmetered to
   assert.equal(bodies[3].max_tokens, 3600);
   assert.ok(bodies.every((b) => !b.tools));
 });
+
+test('the Vercel CommonJS entry loads ESM modules dynamically and serves an isolated run',async t=>{
+  const { readFile }=await import('node:fs/promises');
+  const source=await readFile(new URL('../api/travis-run.js',import.meta.url),'utf8');
+  assert.doesNotMatch(source,/^import .* from .*\.mjs/m);
+  const previous=process.env.VERCEL_ENV;
+  t.after(()=>{ if (previous===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=previous; });
+  process.env.VERCEL_ENV='preview';
+  t.mock.method(globalThis,'fetch',()=>assert.fail('No preview network'));
+  const {default:handler}=await import('../api/travis-run.js');
+  const res={setHeader(){},status(n){this.code=n;return this},json(data){this.result=data.result}};
+  await handler({method:'GET',query:{sample:'US'}},res);
+  assert.equal(res.code,200);
+  assert.equal(res.result.total_added,2);
+});
