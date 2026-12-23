@@ -1,8 +1,17 @@
 import { originClaim } from './origin.cjs';
 
 export const trim = (s, n = 300) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+// Treat RSS entities as text, never HTML. Keep names and quoted evidence consistent.
+export function plain(s) {
+  return typeof s !== 'string' ? '' : s.replace(/&(?:amp|nbsp|quot|apos|#(?:x[0-9a-f]{1,6}|[0-9]{1,7}));/gi, (entity) => {
+    const code = entity.slice(1, -1).toLowerCase();
+    if (!code.startsWith('#')) return { amp: '&', nbsp: ' ', quot: '"', apos: "'" }[code];
+    const n = code[1] === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1));
+    return n >= 32 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : ' ';
+  });
+}
 export const key = (s) =>
-  trim(s)
+  trim(plain(s), 8000)
     .normalize('NFKD')
     .toLowerCase()
     .replace(/ı/g, 'i')
@@ -28,16 +37,24 @@ export function fresh(raw) {
   const date = Date.parse(raw);
   return Number.isFinite(date) && date >= Date.now() - 30 * day && date <= Date.now();
 }
-const commercial =
-  /ajans|ihracat|tedarik|atandı|atanması|yatırım|lansman|genişle|yeni pazar|pazarlama|satış kanal|açılış|bayi|e-?ticaret|dönüşüm|growth|launch|appoint|expand|expansion|partner|agency|acquisition|invest|funding|distribut|wholesale|new market|e-?commerce|retail|pitch|rfp|ceo|cmo|crm/i;
-export const potential = (row) => commercial.test(row.title + ' ' + row.content);
+// A publisher name, a sector or an executive title alone is not a buying signal.
+const action = /\b(?:launch(?:es|ed|ing)?|relaunch(?:es|ed)?|expand(?:s|ed|ing)?|expansion|appoint(?:s|ed|ment)?|opens?|opened|opening|enters?|partners with|raises|secures funding|rolls out|lands at|new (?:retail|store|outlet|market|channel|distributor|cmo|ceo)|agency (?:review|search|pitch)|seeks (?:an? )?agency|rfp)\b|yeni (?:mağaza|pazar|ürün|kanal|yatırım)|ajans aray|ihale aç|atandı|yatırım (?:aldı|yaptı)|lansman|genişle|açılış|hizmete aç|ihracata baş|iş birliği imzala/iu;
+const roundup = /^(?:in review|editors.? (?:picks|top reads)|how to|why |what |the year in|this week in|top \d+|nasıl )/iu;
+export function potential(row) {
+  const title = plain(row.title);
+  const body = plain(row.content).replace(/^[^:]{1,45}:\s+/, '');
+  return !roundup.test(title) && (action.test(title) || action.test(body.slice(0, 320)));
+}
+export function opportunityCount(rows) {
+  return new Set(rows.filter(potential).map(r => key(r.source_type === 'linkedin_post' ? r.content : r.title))).size;
+}
 export function selectSources(rows, seen) {
   const unique = new Map();
   for (const row of rows) {
     const url = canonical(row.url);
     if (!url || !fresh(row.published_date) || seen.has(url) || unique.has(url)) continue;
-    const content = trim(row.content || row.snippet, 1800),
-      title = trim(row.title, 180);
+    const content = trim(plain(row.content || row.snippet), 1800),
+      title = trim(plain(row.title), 180);
     if ((content + title).length < 35) continue;
     unique.set(url, {
       url,
@@ -59,7 +76,7 @@ export function selectSources(rows, seen) {
   return result.slice(0, 150);
 }
 
-const territory = {
+export const territory = {
   TR: /Türkiye|Turkey|Turkish|Türk|İstanbul|Ankara|İzmir|Istanbul/i,
   UK: /\b(UK|United Kingdom|Britain|British|England|Scotland|Wales|London|Manchester|Birmingham|Edinburgh|Cardiff|Belfast)\b/i,
 };
@@ -82,7 +99,7 @@ function supported(quote, body) {
     trim(body, 8000).toLowerCase().includes(trim(quote, 350).toLowerCase())
   );
 }
-export function shortlist(picks, rows, known) {
+export function shortlist(picks, rows, known, onSkip = () => {}) {
   const result = [],
     brands = new Set(known);
   for (const p of picks) {
@@ -90,53 +107,53 @@ export function shortlist(picks, rows, known) {
     const company = trim(p.company, 100),
       domain = domainOf(p.domain),
       row = rows[p.index];
-    if (
-      key(company).length < 2 ||
-      !key(row.title + ' ' + row.content).includes(key(company)) ||
-      !/^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(domain) ||
-      brands.has(key(company)) ||
-      brands.has(domain)
-    )
+    let reason;
+    if (key(company).length < 2 || !key(row.title + ' ' + row.content).includes(key(company)))
+      reason = 'Haber metninde marka adı doğrulanamadı';
+    else if (brands.has(key(company)) || brands.has(domain))
+      reason = 'Mevcut veya tekrarlanan marka';
+    else if (!/^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(domain))
+      reason = 'Resmî alan adı eksik veya geçersiz';
+    if (reason) {
+      onSkip({ company, row }, reason);
       continue;
+    }
     brands.add(key(company));
     brands.add(domain);
     result.push({ company, domain, row });
-    if (result.length === 6) break;
+    if (result.length === 10) break;
   }
   return result;
 }
 
 // Require verbatim, dated evidence, a matching first-party website and a separate
 // geographic check. Never turn a model's inferred spend into a stated fact.
-export function qualify(verdict, item, country) {
-  const rank = classify(verdict?.points);
-  if (
-    !item ||
-    !rank ||
-    rank.score < 50 ||
-    verdict.country !== country ||
-    !['medium', 'high'].includes(verdict.confidence) ||
-    verdict.match !== true
-  )
-    return null;
+export function qualify(verdict, item, country, reject = () => null) {
+  if (!verdict || !item) return reject('Model kararı eksik', true);
+  if (verdict.country !== country) return reject('Hedef ülke uyuşmuyor');
+  if (verdict.match !== true) return reject('Model eşleşmeyi reddetti · ' + (trim(verdict.risk, 120) || 'Gerekçe yok'));
+  if (!['medium', 'high'].includes(verdict.confidence)) return reject('Güven düzeyi yetersiz');
+  const rank = classify(verdict.points);
+  if (!rank) return reject('Puan biçimi geçersiz');
+  if (rank.score < 50) return reject('50 puanlık izleme eşiğinin altında');
+  if (verdict.points[0] < 15) return reject('Satın alma sinyali zayıf');
+  if (verdict.points[1] < 13) return reject('Hizmet ihtiyacı zayıf');
+  if (verdict.points[4] < 5) return reject('Hedef müşteri profiline uyum zayıf');
   const { row, company, domain, site } = item;
   const source = row.title + ' ' + row.content;
-  if (
-    !fresh(row.published_date) ||
-    !key(site).includes(key(company)) ||
-    !key(source).includes(key(company)) ||
-    !supported(verdict.fact, source)
-  )
-    return null;
+  if (!fresh(row.published_date)) return reject('Haber güncel değil');
+  if (!key(site).includes(key(company)) || !key(source).includes(key(company)))
+    return reject('Marka adı kaynaklarla eşleşmiyor');
+  if (!supported(verdict.fact, source)) return reject('Olay alıntısı haberde doğrulanamadı', true);
   const place = verdict.geography;
-  if (!supported(place, site) && !supported(place, source)) return null;
-  if (country === 'US' ? !originClaim(place) : !territory[country]?.test(place)) return null;
+  if (!supported(place, site) && !supported(place, source)) return reject('Ülke alıntısı doğrulanamadı', true);
+  if (country === 'US' ? !originClaim(place) : !territory[country]?.test(place))
+    return reject('Pazar veya ABD menşei kanıtlanamadı', true);
   const geographicSource = supported(place, site) ? item.siteUrl || 'https://' + domain + '/' : row.url;
   const fields = ['signal', 'need', 'why', 'timing', 'risk', 'role', 'approach', 'capacity'];
-  if (!fields.every((k) => trim(verdict[k], 500).length >= 3)) return null;
+  if (!fields.every((k) => trim(verdict[k], 500).length >= 3)) return reject('Analiz alanları eksik', true);
   if (verdict.points[2] > 0 && !supported(verdict.scale, site) && !supported(verdict.scale, source))
-    return null;
-  if (verdict.points[0] < 15 || verdict.points[1] < 13 || verdict.points[4] < 5) return null;
+    return reject('Ölçek alıntısı doğrulanamadı', true);
   const proof = [{ url: row.url, title: row.title, fact: trim(verdict.fact, 350) }];
   if (geographicSource !== row.url)
     proof.push({ url: geographicSource, title: company, fact: trim(place, 350) });

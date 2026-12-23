@@ -9,6 +9,7 @@ export const prices = Object.freeze({
   linkedin: 20000,
   gemini: 17500,
   claude: 60000,
+  recheck: 13000, // Same Sonnet, at most 2500 input and 800 output tokens.
 });
 const day = 86400000;
 export function bufferedRate(xml, now = Date.now()) {
@@ -44,6 +45,7 @@ export function ledger(rate, reserved = {}) {
     reserve(key) {
       if (!Object.hasOwn(prices, key) || Object.hasOwn(booked, key))
         throw Error('Yinelenen veya bilinmeyen işlem');
+      if (key === 'recheck' && (!booked.claude || !booked.gemini)) return false;
       const pending = ['gemini', 'claude'].filter((k) => k !== key && !Object.hasOwn(booked, k));
       const required = [key, ...pending].reduce((sum, k) => sum + cost(k), total());
       if (required > LIMIT) return false;

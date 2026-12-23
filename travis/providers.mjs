@@ -104,18 +104,18 @@ export async function screen(prompt) {
   );
 }
 
-export async function judge(prompt) {
+export async function judge(prompt, retry = false) {
   const base = 'https://api.anthropic.com/v1/messages';
   const headers = { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' };
   const request = {
     model: 'claude-sonnet-5',
-    messages: [{ role: 'user', content: boundedText(prompt, 11000) }],
+    messages: [{ role: 'user', content: boundedText(prompt, retry ? 2450 : 11000) }],
   };
-  counted((await post(base + '/count_tokens', headers, request, 12000)).input_tokens, 11500);
+  counted((await post(base + '/count_tokens', headers, request, 12000)).input_tokens, retry ? 2500 : 11500);
   const r = await post(
     base,
     headers,
-    { ...request, max_tokens: 3600, thinking: { type: 'disabled' } },
+    { ...request, max_tokens: retry ? 800 : 3600, thinking: { type: 'disabled' } },
     90000,
   );
   if (r.stop_reason !== 'end_turn') throw Error('Değerlendirme tamamlanmadı');

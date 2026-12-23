@@ -345,14 +345,25 @@ function showReport(r) {
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
-  const labels={news:'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude'};
+  const labels={news:'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude',recheck:'Ek kanıt kontrolü'};
   line(Object.entries(r.reserved).map(([k,v])=>labels[k]+' '+money(v)).join(' · '));
   if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
   for (const [source,n] of Object.entries(r.yield_by_source)) line(source+' · '+n+' kart');
+  if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
+  for (const d of r.decisions || []) {
+    const score=Number.isInteger(d.score)?' ('+d.score+'/100)':'';
+    line(d.stage+' · '+d.company+score+' · '+d.reason);
+  }
   for (const w of r.watch) line('İzleme · '+w.company+' ('+w.score+'/100) · '+w.reason);
+  if (r.unselected?.length) {
+    const details=make('details','');
+    details.append(make('summary','',r.unselected.length+' olay başlığı ön aday listesine girmedi'));
+    for (const item of r.unselected) details.append(make('p','',(item.scanned?'Model seçmedi':'Metin sınırı')+' · '+item.title));
+    box.append(details);
+  }
   for (const message of new Set(r.warnings)) line(message);
   $('run-detail').hidden=false;
-  $('run-detail').open=Boolean(r.warnings.length);
+  $('run-detail').open=Boolean(r.warnings.length || !r.total_added);
 }
 if (demo) {
   document.querySelectorAll('.travis-switch').forEach(a=>a.remove());

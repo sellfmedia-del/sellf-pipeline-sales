@@ -16,7 +16,7 @@ test('round up every provider, reserve review first, never exceed 1000 kuruş', 
       assert.ok(snap.kurus <= 1000 && Number.isInteger(snap.kurus));
       b = ledger(rate, snap.reserved);
     }
-    if (rate === 70) assert.equal(b.snapshot().kurus, 907);
+    if (rate === 70) assert.equal(b.snapshot().kurus, 998);
     if (rate === 100) assert.ok(b.snapshot().reserved.claude && !b.snapshot().reserved.linkedin);
   }
   for (const data of [{ gemini: 1 }, { foo: 123 }, { claude: NaN }, { news: -10 }])
@@ -127,7 +127,7 @@ test('if enough free sources are present, skip all optional providers', async ()
       [0, 1].map((n) =>
         Promise.resolve(
           Array.from({ length: 25 }, (_, i) => ({
-            title: 'Confirmed retail launch by new company in Istanbul',
+            title: 'Confirmed retail launch by new company in Istanbul ' + n + '-' + i,
             url: 'https://x' + n + '.example/' + i,
             published_date: new Date().toISOString(),
             source_type: 'rss',
