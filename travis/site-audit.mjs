@@ -57,6 +57,16 @@ export function siteSnapshot(html,base,domain) {
   const document = markup.replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,' ');
   const text = clean(document);
   if (!text || /just a moment|access denied|verify you are human|captcha challenge|page not found|sayfa bulunamadı/i.test(text.slice(0,250))) return null;
+  // Prioritize a visible sales call to action over decorative catalogue links.
+  // Follow only safe, first-party destinations. Never submit forms or add items.
+  const promo=[];
+  for (const [tag,label] of document.matchAll(/<a\s[^>]{1,1500}>([^<]{2,80})<\/a>/gi)) {
+    if(!sales.test(label)) continue;
+    const dest=pageLink(attr(tag,'href'),url,domain);
+    if (dest && /\/(?:pages|offers|campaigns|landing|kampanya|kampanyalar)\/[\w-]+\/?$/i.test(new URL(dest).pathname)
+      && !promo.includes(dest) && dest!==url.href) promo.push(dest);
+    if(promo.length===2) break;
+  }
   const links = {category:[],product:[]};
   for (const [tag] of document.matchAll(/<a\s[^>]{1,1500}>/gi)) {
     const link = pageLink(attr(tag,'href'),url,domain);
@@ -80,7 +90,7 @@ export function siteSnapshot(html,base,domain) {
   const language = attr(document.match(/<html\b[^>]*>/i)?.[0] || '','lang').toLowerCase().split('-')[0];
   const locale = url.pathname.match(/^\/(tr|en)(?:-[a-z]{2})?\//i)?.[1]?.toLowerCase();
   return {
-    url:url.href, links, tags, title:tagged(document,'title'), h1:tagged(document,'h1'),
+    url:url.href, links, promo, tags, title:tagged(document,'title'), h1:tagged(document,'h1'),
     noindex:robots, homeCanonical:!!declared && new URL(declared).pathname==='/' && url.pathname!=='/',
     langConflict:locale && ['tr','en'].includes(language) && locale!==language ? locale+' / '+language : '',
     campaign:promotion,
@@ -111,8 +121,8 @@ export async function auditBrand(target, io) {
       else {
         unavailable++;
         if ([404,410].includes(r.value?.status) && r.value.url===urls[i]) {
-          const parent = [...pages.values()].find(p=>p.links[kind].includes(urls[i]));
-          if (parent) add('Satış bağlantısı',[
+          const parent = [...pages.values()].find(p=>(kind==='promo'?p.promo:p.links[kind])?.includes(urls[i]));
+          if (parent) add(kind==='promo'?'Kampanya bağlantısı':'Satış bağlantısı',[
             {url:parent.url,fact:'Mağaza sayfasında bağlantı mevcut'},
             {url:urls[i],fact:'Bağlantının HTTP yanıtı '+r.value.status}
           ],true);
@@ -121,11 +131,12 @@ export async function auditBrand(target, io) {
     });
   }
   if (pages.size && io.inspect) {
-    await read('category',store.links.category);
+    await Promise.all([read('category',store.links.category),
+      store.promo?.length ? read('promo',store.promo) : null]);
     await read('product',[...pages.values()].flatMap(p=>p.links.product));
   }
   const list=[...pages.values()];
-  const catalogue=list.filter(p=>p.kind!=='home' && p.h1 && (p.sales || p.links.product.length));
+  const catalogue=list.filter(p=>p.kind!=='home' && p.kind!=='promo' && p.h1 && (p.sales || p.links.product.length));
   const proof = (p,fact)=>({url:p.url,fact});
   for (const p of list) {
     if (p.checkout && p.sales) add('Sipariş engeli',[proof(p,p.checkout)],true);

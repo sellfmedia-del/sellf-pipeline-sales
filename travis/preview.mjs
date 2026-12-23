@@ -157,10 +157,39 @@ export function sampleAudit(io) {
   };
 }
 
+// Use the same research and review path in preview, including the reserve
+// queue and a deliberately unqualified observation. All websites are local data.
+export function sampleService(io) {
+  sampleAudit(io);
+  const {directory,inspect,judge}=io;
+  const extra=['WillowStone','IndigoField','Sunpeak','CedarCove'].map(company=>({
+    company,domain:company.toLowerCase()+'.example'
+  }));
+  io.directory=async()=>{
+    const data=await directory();
+    data.entries.push(...sampleDirectory(extra).entries);
+    return data;
+  };
+  io.inspect=async(url,domain,audit)=>{
+    const candidate=extra.find(b=>b.domain===domain);
+    if (!candidate) return inspect(url,domain,audit);
+    if (!audit) return {};
+    const text=candidate.company+' storefront. Shop now.';
+    const markup=domain!=='cedarcove.example'?'':url.endsWith('/')?
+      '<a href="/products/desk">Desk</a>':'<meta name="robots" content="noindex"><h1>Desk</h1>';
+    return {text,store:siteSnapshot(markup+text,url,domain)};
+  };
+  io.judge=async prompt=>{
+    const rows=JSON.parse(prompt.split('\n').at(-1));
+    const verdicts=await judge(prompt);
+    return rows.map((r,i)=>r.investigate?{index:r.index,check:'indexing'}:verdicts[i]);
+  };
+}
+
 export async function preview(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Önizlemede gerçek araştırma kapalı.' });
   if (['TR', 'UK', 'US'].includes(req.query?.sample))
-    return res.status(200).json(await simulate(req.query.sample,sampleAudit));
+    return res.status(200).json(await simulate(req.query.sample,sampleService));
   const [html, css, js] = await Promise.all([
     readFile(join(process.cwd(), 'travis.html'), 'utf8'),
     readFile(join(process.cwd(), 'travis.css'), 'utf8'),

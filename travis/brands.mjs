@@ -28,9 +28,10 @@ export function discovery(country, best, prior, recovered) {
   ].join(' ')};
 }
 
-export function uniqueBrands(picks, known, recent, skip) {
+export function uniqueBrands(picks, known, recent, skip, limit=14) {
   const used = new Set(known), pool = [];
-  for (const p of picks.slice(0,14)) {
+  for (const p of picks.slice(0,28)) {
+    if (pool.length>=limit) break;
     const company = trim(p?.company,100), domain = domainOf(p?.domain);
     const item = {company,domain};
     if(p?.origin) item.origin=p.origin;
@@ -51,7 +52,7 @@ export function uniqueBrands(picks, known, recent, skip) {
 export async function inspect(io,url,domain,audit=false) {
   try {
     const page = io.inspect ? await io.inspect(url,domain,audit) : { text: await io.page(url,4200) };
-    return { url:page.url || url, text:trim(plain(page.text),4200), links:page.links || [], date:page.date, store:page.store };
+    return { url:page.url || url, text:trim(plain(page.text),4200), links:page.links || [], date:page.date, role:page.role, store:page.store };
   } catch { return {url,text:'',links:[]}; }
 }
 
@@ -98,7 +99,7 @@ export function queries(country, targets) {
 export async function officialRows(io, target, country) {
   const {domain,links} = target, tr = country==='TR';
   const paths = [
-    [/careers?|jobs|kariyer|insan-kaynak/i,tr?'/kariyer':'/careers',/marketing|growth|seo|crm|commerce|pazarlama|ticaret/i],
+    [/careers?|jobs|kariyer|insan-kaynak/i,tr?'/kariyer':'/careers',/marketing|growth|seo|crm|commerce|pazarlama|ticaret|paid[-_](media|search|social)|acquisition|retention/i],
     [/news|press|basin|haber/i,tr?'/basin':'/newsroom',/press|news|basin|haber|launch|expan|lansman/i]
   ];
   const results = await Promise.all(paths.map(async ([section,path,detail])=>{
@@ -107,9 +108,14 @@ export async function officialRows(io, target, country) {
     const next = hub.links.find(l=>l!==hub.url && detail.test(new URL(l).pathname) &&
       new URL(l).pathname.split('/').filter(Boolean).length>=2);
     const pages = next ? [hub,await inspect(io,next,domain)] : [hub];
-    return pages.filter(p=>fresh(p.date) && p.text).map(p=>({
-      url:p.url, title:trim(p.text,140), content:p.text, published_date:p.date,source_type:'direct'
-    }));
+    return pages.filter(p=>fresh(p.date) && (p.text || p.role)).flatMap(p=>{
+      const role=p.role;
+      if (role && (key(role.employer)!==key(target.company) || !role.title ||
+          !/marketing|growth|seo|crm|commerce|pazarlama|ticaret|paid (media|search|social)|acquisition|retention/i.test(role.title) ||
+          /no longer accepting|position (?:is )?(?:filled|closed)|başvurular sona erdi/i.test(role.body+' '+p.text))) return [];
+      return [{url:p.url,title:role?trim(role.employer+' · Job · '+role.title,175):trim(p.text,140),
+        content:role?role.body:p.text,published_date:p.date,source_type:'direct'}];
+    });
   }));
   return results.flat();
 }

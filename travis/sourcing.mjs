@@ -39,7 +39,7 @@ function sourceRows(rows,country) {
 
 // Name and domain from a directory stay bound together. On articles without
 // a domain, only a literal named buyer can proceed to first-party verification.
-export function bindPicks(picks,entries,rows,skip) {
+export function bindPicks(picks,entries,rows,skip,limit=14) {
   const out=[];
   for(const p of picks.slice(0,20)) {
     const company=trim(p?.company,80), domain=domainOf(p?.domain);
@@ -58,8 +58,15 @@ export function bindPicks(picks,entries,rows,skip) {
     out.push({company,domain,origin:{kind,url:row.url}});
   }
   // Deterministic backfill never invents a brand if extraction returns few results.
+  // Dated advertisers may be outside Gemini's selection. Keep their original
+  // domain-bound records, then fill remaining space with unreviewed stores.
+  for(const entry of entries.filter(e=>e.ad)) {
+    if (!out.some(t=>t.domain===entry.domain || key(t.company)===key(entry.company)))
+      out.push({company:entry.company,domain:entry.domain,origin:entry});
+  }
+  if (out.length>limit) out.sort((a,b)=>Number(!!b.origin.ad)-Number(!!a.origin.ad));
   for(const entry of entries) {
-    if (out.length>=14) break;
+    if (out.length>=limit) break;
     if (!out.some(t=>t.domain===entry.domain || key(t.company)===key(entry.company)))
       out.push({company:entry.company,domain:entry.domain,origin:entry});
   }
@@ -117,7 +124,8 @@ export async function sourcePool(io,country,history,prior,retry,known,usage,stat
   while (Buffer.byteLength(prompt+JSON.stringify(input))>38000 && input.sources.length) input.sources.pop();
   if (!(await reserve('gemini'))) throw Error('Marka araştırma bütçesi yetersiz');
   const picks=await io.screen(prompt+JSON.stringify(input));
-  const bound=bindPicks(picks,entries,rows.slice(0,input.sources.length),skip);
-  const pool=uniqueBrands(bound,known,recent,skip);
+  const limit=io.seedSearch?20:14;
+  const bound=bindPicks(picks,entries,rows.slice(0,input.sources.length),skip,limit);
+  const pool=uniqueBrands(bound,known,recent,skip,limit);
   return {pool,events:selectSources(collected,new Set(),country)};
 }

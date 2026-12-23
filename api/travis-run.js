@@ -291,7 +291,7 @@ export function brandPage(html,url,domain) {
   for (const match of html.matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']{1,350})["']/gi)) {
     try {
       const link = new URL(match[1],url);
-      if (!sameBrand(link,domain) || !/about|our-story|hakkimizda|biz-kimiz|career|jobs|kariyer|insan-kaynak|press|news|haber|basin|marketing|growth|seo|crm|commerce|pazarlama|ticaret/i.test(link.pathname)) continue;
+      if (!sameBrand(link,domain) || !/about|our-story|hakkimizda|biz-kimiz|career|jobs|kariyer|insan-kaynak|press|news|haber|basin|marketing|growth|seo|crm|commerce|pazarlama|ticaret|paid[-_](media|search|social)|acquisition|retention/i.test(link.pathname)) continue;
       link.hash='';
       link.search='';
       if (link.href!==url.href) links.add(link.href);
@@ -299,14 +299,18 @@ export function brandPage(html,url,domain) {
     } catch { /* Ignore malformed anchors. */ }
   }
   const meta = html.match(/<meta\b(?=[^>]*\b(?:property|name)=["'](?:article:published_time|datePublished|pubdate)["'])[^>]*\bcontent=["']([^"']+)/i)?.[1];
-  const dates = [...html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)]
+  const entries = [...html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)]
     .flatMap(m=>{
       try { return [JSON.parse(m[1])].flat().flatMap(d=>d?.['@graph'] || d); }
       catch { return []; }
-    }).filter(d=>['JobPosting','Article','NewsArticle','BlogPosting'].includes(d?.['@type']))
-    .map(d=>d.datePosted || d.datePublished);
-  const date = meta || (dates.length===1 ? dates[0] : '');
-  return {url:url.href,links:[...links],date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
+    }).filter(d=>['JobPosting','Article','NewsArticle','BlogPosting'].includes(d?.['@type']));
+  // A list page's publication timestamp must not rejuvenate an old vacancy.
+  const jobs=entries.filter(d=>d['@type']==='JobPosting');
+  const job=jobs.length===1 && jobs[0];
+  const role=job && (!job.validThrough || Date.parse(job.validThrough)>=Date.now()) ?
+    {employer:clean(job.hiringOrganization?.name,100),title:clean(job.title,120),body:clean(job.description,900)} : null;
+  const date = jobs.length ? (role && job.datePosted) : meta || (entries.length===1 ? entries[0].datePublished : '');
+  return {url:url.href,links:[...links],role,date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
 }
 async function pageText(raw, max = 5600, domain, audit = false, directory = false) {
   let url = await publicUrl(raw);

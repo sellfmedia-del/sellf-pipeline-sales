@@ -422,6 +422,7 @@ function showReport(r) {
     const d=r.discovery;
     line(d.directories+' dizin kaydı · '+d.sources+' sektör ve arama kaynağı · '+d.ads+' tarihli reklam kaydı');
     line((d.selectedAds||0)+' reklam veren araştırıldı · '+(d.adReviews||0)+' marka reklam ve site bulgusuyla değerlendirmeye geçti');
+    if (Number.isInteger(d.backups)) line(d.backups+' yedek marka araştırıldı · '+d.remaining+' yedek bekliyor');
     if (r.origins?.length) {
       const detail=make('details','');
       detail.append(make('summary','','Markaların kaynakları ve ekip büyüklüğü'));
@@ -434,6 +435,19 @@ function showReport(r) {
       detail.append(make('p','','Reklam tarihi, dizindeki gözlem tarihidir. Bütçe ve hizmet alım niyeti ayrıca değerlendirilir.'));
       box.append(detail);
     }
+  }
+  if (r.checks?.length) {
+    const detail=make('details','');
+    detail.open=!r.total_added;
+    detail.append(make('summary','',r.checks.length+' fırsat bulgusu · '+(r.discovery?.checksSent||0)+' ayrı kontrol için Claude’a iletildi'));
+    detail.append(make('p','','Bu bulgular için hizmet alım niyeti doğrulanmadı. Kart veya izleme kaydı oluşturulmadı.'));
+    for (const item of r.checks) {
+      detail.append(make('p','',[item.company,item.service,item.observed,item.status].join(' · ')));
+      detail.append(make('p','',item.fact));
+      sourceLink(detail,item);
+      if (item.question) detail.append(make('p','',item.question));
+    }
+    box.append(detail);
   }
   if (r.audits?.length) {
     const findings=r.audits.filter(a=>a.findings.length).length;
