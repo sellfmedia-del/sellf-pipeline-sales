@@ -227,6 +227,9 @@ function openLead(id) {
   if (details) {
     section(left,'Fırsat puanı · '+details.score+'/100','Sinyal '+details.points[0]+'/30 · İhtiyaç '+details.points[1]+'/25 · Bütçe '+details.points[2]+'/20 · Zaman '+details.points[3]+'/15 · Uyum '+details.points[4]+'/10');
     if (details.corroborated) section(left,'Çapraz doğrulama','İki farklı kaynakta farklı gelişmeler doğrulandı.');
+    if (details.siteFindings?.length) {
+      section(left,'Site denetimi',(details.observedAt||'').slice(0,10)+' · '+details.siteFindings.join(' · '));
+    }
     section(left,'Kapasite tahmini',details.capacity);
     section(left,'Karşı görüş',details.risk);
     section(left,'İlk temas · '+details.role,details.approach);
@@ -361,7 +364,7 @@ $('travis-run').onclick = async () => {
       if (!response.ok) throw Error(data.error||'Araştırma tamamlanamadı');
       return data;
     };
-    const steps=['Hedef marka seçimi ve doğrulama','Marka bazlı ihtiyaç araştırması','Fırsat puanlama','Karar alıcı doğrulama'];
+    const steps=['Hedef marka seçimi ve doğrulama','Site denetimi ve ihtiyaç araştırması','Fırsat puanlama','Karar alıcı doğrulama'];
     let result=await call({action:'start'});
     while (!result.completed) {
       state(steps[result.phase]+' · '+(result.phase+1)+'/4');
@@ -389,18 +392,36 @@ const money=kurus=>(kurus/100).toFixed(2).replace('.',',')+' TL';
 function showReport(r) {
   state(demo?'Örnek sonuç · Harcama yok':'Araştırma tamamlandı');
   $('budget').textContent='Ayrılan '+money(r.kurus)+' / 10 TL';
-  $('run-result').textContent=r.source_count+(Number.isInteger(r.researched)?' eşleşen kaynak · ':' kaynak · ')+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
+  const inspected=(r.audits||[]).reduce((n,a)=>n+a.pages,0);
+  $('run-result').textContent=(inspected?inspected+' site sayfası · ':'')+r.source_count+(Number.isInteger(r.researched)?' tarihli kaynak · ':' kaynak · ')+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
   const labels={news:'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude',recheck:'Ek kanıt kontrolü'};
   line(Object.entries(r.reserved).map(([k,v])=>labels[k]+' '+money(v)).join(' · '));
   if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
-  for (const [source,n] of Object.entries(r.yield_by_source)) line(source+' · '+n+' kart');
+  for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source)+' · '+n+' kart');
   if (Number.isInteger(r.researched)) {
     line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
     line(r.signals+' güncel gelişme · '+r.matched+' marka değerlendirmeye geçti');
   } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
+  if (r.audits?.length) {
+    const findings=r.audits.filter(a=>a.findings.length).length;
+    line(findings+' markada site bulgusu · '+r.siteOnly+' marka haber olmadan değerlendirmeye geçti');
+    const details=make('details','');
+    details.append(make('summary','','Markalara göre site denetimi'));
+    for (const a of r.audits) {
+      const parts=[a.company,a.pages+' sayfa'];
+      if (a.unavailable) parts.push(a.unavailable+' sayfa doğrulanamadı');
+      if (a.campaign) parts.push(a.campaign);
+      if (a.findings.length) parts.push(...a.findings);
+      else parts.push(a.pages?'İncelenen örnekte belirgin sorun saptanmadı':'Denetim için veri yetersiz');
+      if (a.tags.length) parts.push('Görülen etiketler '+a.tags.join(', '));
+      details.append(make('p','',parts.join(' · ')));
+    }
+    details.append(make('p','','HTML örnekleri incelendi. Etiketler reklam harcamasını veya ölçümün çalıştığını kanıtlamaz.'));
+    box.append(details);
+  }
   if (r.coverage) {
     const c=r.coverage;
     line('Ajans arayışı '+c.agency+' · İş ilanı '+c.jobs+' · Yönetici '+c.leadership+' · Yatırım '+c.funding+' · Büyüme '+c.expansion);

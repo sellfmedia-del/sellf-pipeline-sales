@@ -1,37 +1,9 @@
 import { excludedSource, excludedBuyer, signals, signalRank } from './signals.mjs';
 import { originClaim } from './origin.cjs';
 
-export const trim = (s, n = 300) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
-// Treat RSS entities as text, never HTML. Keep names and quoted evidence consistent.
-export function plain(s) {
-  return typeof s !== 'string' ? '' : s.replace(/&(?:amp|nbsp|quot|apos|#(?:x[0-9a-f]{1,6}|[0-9]{1,7}));/gi, (entity) => {
-    const code = entity.slice(1, -1).toLowerCase();
-    if (!code.startsWith('#')) return { amp: '&', nbsp: ' ', quot: '"', apos: "'" }[code];
-    const n = code[1] === 'x' ? parseInt(code.slice(2), 16) : Number(code.slice(1));
-    return n >= 32 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : ' ';
-  });
-}
-export const key = (s) =>
-  trim(plain(s), 8000)
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/ı/g, 'i')
-    .replace(/[^\p{L}\p{N}]/gu, '');
-export const domainOf = (s) =>
-  trim(s)
-    .toLowerCase()
-    .replace(/^www\./, '');
-export function canonical(raw) {
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:' || u.username || u.password || u.port) return '';
-    u.hash = '';
-    for (const k of [...u.searchParams.keys()]) if (/^(utm_|gclid|fbclid)/i.test(k)) u.searchParams.delete(k);
-    return u.href;
-  } catch {
-    return '';
-  }
-}
+import { canonical, domainOf, key, plain, trim } from './source-text.mjs';
+import { liveEvidence, scaleProof, campaignProof } from './site-audit.mjs';
+export { canonical, domainOf, key, plain, trim };
 
 const day = 86400000;
 export function fresh(raw) {
@@ -146,7 +118,13 @@ export function qualify(verdict, item, country, reject = () => null) {
   const source = row.title + ' ' + row.content;
   if (excludedBuyer(company, domain, site) || excludedSource(row,country))
     return reject('Özel sektör alıcı markası değil');
-  if (!fresh(row.published_date)) return reject('Haber güncel değil');
+  const live = row.source_type==='site_audit';
+  const audit = item.audit;
+  if (live) {
+    if (!liveEvidence(audit,domain) || row.url!==audit.campaign.url || row.content!==audit.campaign.fact ||
+        row.published_date!=null) return reject('Site gözlemi veya ticari kanıt geçersiz');
+    if (!campaignProof(audit,verdict.fact)) return reject('Kampanya alıntısı doğrulanamadı',true);
+  } else if (!fresh(row.published_date)) return reject('Haber güncel değil');
   if (!key(site).includes(key(company)) || !key(source).includes(key(company)))
     return reject('Marka adı kaynaklarla eşleşmiyor');
   if (!supported(verdict.fact, source)) return reject('Olay alıntısı haberde doğrulanamadı', true);
@@ -157,16 +135,34 @@ export function qualify(verdict, item, country, reject = () => null) {
   const geographicSource = supported(place, site) ? item.siteUrl || 'https://' + domain + '/' : row.url;
   const fields = ['signal', 'need', 'why', 'timing', 'risk', 'role', 'approach', 'capacity'];
   if (!fields.every((k) => trim(verdict[k], 500).length >= 3)) return reject('Analiz alanları eksik', true);
-  if (verdict.points[2] > 0 && !supported(verdict.scale, site) && !supported(verdict.scale, source))
+  const measured = scaleProof(audit,verdict.scale,domain);
+  if (verdict.points[2] > 0 && !measured && !supported(verdict.scale, site) && !supported(verdict.scale, source))
     return reject('Ölçek alıntısı doğrulanamadı', true);
   const proof = [{ url: row.url, title: row.title, fact: trim(verdict.fact, 350) }];
   if (geographicSource !== row.url)
     proof.push({ url: geographicSource, title: company, fact: trim(place, 350) });
   else if (place !== verdict.fact) proof[0].fact += ' · ' + trim(place, 350);
+  const addProof = (p,title) => {
+    const current = proof.find(q=>q.url===p.url);
+    if (!current) proof.push({url:p.url,title,fact:p.fact});
+    else if (!current.fact.includes(p.fact)) current.fact+=' · '+p.fact;
+  };
+  if (measured) addProof({...audit.scale,fact:verdict.scale},'Ticari ölçek');
+  if (audit?.issues?.length) {
+    for (const issue of audit.issues.slice(0,2)) {
+      for (const p of issue.proof) addProof({url:p.url,fact:issue.kind+' · '+p.fact},'Site denetimi');
+    }
+  }
+  // A visible campaign is not an agency brief. Limit weak or unscaled observations to monitoring.
+  const monitorOnly = live && rank.required && (!audit.issues[0].strong || !measured ||
+    verdict.points[2]===0 || verdict.confidence!=='high');
+  if (monitorOnly) rank.required=0;
   const extra = item.related;
+  let corroborated=false;
   if (extra && fresh(extra.published_date) && supported(verdict.support, extra.excerpt) &&
       key(verdict.support).includes(key(company)) && signals({title:verdict.support}).some(t => extra.tags.includes(t))) {
-    proof.push({url:extra.url, title:extra.title, fact:trim(verdict.support,350)});
+    corroborated=true;
+    addProof({url:extra.url,fact:trim(verdict.support,350)},extra.title);
   }
   return {
     company,
@@ -176,7 +172,10 @@ export function qualify(verdict, item, country, reject = () => null) {
     points: verdict.points,
     confidence: verdict.confidence,
     proof,
-    corroborated: proof.some(p => p.url === extra?.url),
+    corroborated,
+    observedAt: audit?.observedAt,
+    siteFindings: audit?.issues?.map(i=>i.kind),
+    watchReason: monitorOnly ? 'Site bulgusu, ticari ölçek veya güven düzeyi kart için yetersiz' : undefined,
     source: row.source_type,
     date: row.published_date,
     signal: trim(verdict.signal, 500),

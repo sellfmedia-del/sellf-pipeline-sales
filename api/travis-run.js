@@ -308,7 +308,7 @@ export function brandPage(html,url,domain) {
   const date = meta || (dates.length===1 ? dates[0] : '');
   return {url:url.href,links:[...links],date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
 }
-async function pageText(raw, max = 5600, domain) {
+async function pageText(raw, max = 5600, domain, audit = false) {
   let url = await publicUrl(raw);
   let response;
   for (let hop = 0; hop < 3; hop++) {
@@ -320,6 +320,7 @@ async function pageText(raw, max = 5600, domain) {
     if (!target || hop === 2) return '';
     url = await publicUrl(new URL(target, url).href);
   }
+  if (audit && domain && [404,410].includes(response.status)) return {url:url.href,status:response.status};
   if (!response.ok || response.status >= 300) return '';
   const type = response.headers.get('content-type') || '';
   if (!/text\/html|text\/plain|application\/xml|text\/xml|application\/rss\+xml/i.test(type)) return '';
@@ -345,7 +346,8 @@ async function pageText(raw, max = 5600, domain) {
     .replace(/\s+/g, ' ').trim()}`.slice(0, max);
   if (!domain) return text;
   const title = html.match(/<title\b[^>]*>([^<]{1,220})<\/title>/i)?.[1] || '';
-  return {...brandPage(html,url,domain),text:(title+' '+text).trim().slice(0,max)};
+  const store = audit ? (await import('../travis/site-audit.mjs')).siteSnapshot(html,url.href,domain) : undefined;
+  return {store,...brandPage(html,url,domain),text:(title+' '+text).trim().slice(0,max)};
 }
 async function sb(path, jwt, options = {}) {
   const table = path.split('?')[0];
@@ -475,7 +477,7 @@ export async function startStagedRun(query, jwt, userId, spaceId, countryCode, n
 
 const adapters = {
   page: pageText,
-  inspect: (url,domain)=>pageText(url,4200,domain),
+  inspect: (url,domain,audit)=>pageText(url,4200,domain,audit),
   feeds: country => countries[country]({}).feeds(),
   search: async (query, kind) => (await tavily(query, {tavily_credits:0}, kind==='news'?2:0, 30))
     .map(r=>({...r,published_date:r.search_date,source_type:kind==='news'?'tavily':'direct'}))

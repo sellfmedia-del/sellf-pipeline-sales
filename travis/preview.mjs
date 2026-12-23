@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { advance, version } from './engine.mjs';
+import { siteSnapshot } from './site-audit.mjs';
 
 // Vercel's shared preview build deliberately omits Travis. Serve a self-contained
 // fixture only on this API's preview deployment, with no database or provider.
@@ -112,10 +113,39 @@ export async function simulate(country, modify = (_io, _tables) => {}) {
   };
 }
 
+// Exercise the site-only path in Vercel preview with local HTML, no paid provider.
+export function sampleAudit(io) {
+  const {page,search,judge} = io;
+  io.inspect = async (url,domain,audit)=>{
+    const text=await page(url);
+    if (!audit || !url.endsWith('/')) return {text};
+    const html='<html><head><title>'+text+'</title></head><body>Shop now '+
+      (domain==='lumavale.example'?'Save 15% on your first order. Visit our network with 40 stores. '+
+        'Checkout is temporarily unavailable.':'')+'</body></html>';
+    return {text,store:siteSnapshot(html,url,domain)};
+  };
+  io.search=async q=>(await search(q)).filter(r=>!r.title.includes('LumaVale'));
+  io.judge=async prompt=>{
+    const data=JSON.parse(prompt.split('\n').at(-1));
+    const samples=await judge();
+    return data.map(({index,company,campaign})=>{
+      const sample=samples.find(s=>s.fact.startsWith(company+' '));
+      if (!campaign) return {...sample,index};
+      return {...sample,index,fact:'Save 15% on your first order',
+        signal:'İlk sipariş kampanyası sırasında ödeme adımı için kesinti uyarısı var.',
+        need:'Kampanyadan gelen ziyaretçilerin sipariş akışı kontrol edilmeli.',
+        why:'Dönüşüm optimizasyonu ve ödeme akışı kontrolü',
+        timing:'Kampanya sayfasında kesinti uyarısı hâlâ görünüyor.',
+        risk:'Kesinti geçici olabilir. Dış hizmet talebi doğrulanmadı.',
+        approach:'Kampanya trafiğinin ödeme adımına ulaşmasını birlikte ölçelim.'};
+    });
+  };
+}
+
 export async function preview(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Önizlemede gerçek araştırma kapalı.' });
   if (['TR', 'UK', 'US'].includes(req.query?.sample))
-    return res.status(200).json(await simulate(req.query.sample));
+    return res.status(200).json(await simulate(req.query.sample,sampleAudit));
   const [html, css, js] = await Promise.all([
     readFile(join(process.cwd(), 'travis.html'), 'utf8'),
     readFile(join(process.cwd(), 'travis.css'), 'utf8'),
