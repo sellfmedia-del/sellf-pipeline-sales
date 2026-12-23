@@ -134,6 +134,79 @@ async function deleteLeadPermanently(lead, button) {
   await loadTravis();
   state('Intent kartı ve bağlı kayıtları kalıcı olarak silindi.');
 }
+const lookingUp = new Set();
+const contactResults = new Map();
+function contactSection(lead) {
+  const id = lead.id;
+  const contacts = make('section', 'travis-section apollo-contacts'); contacts.append(make('h3', '', 'Contacts · Karar alıcılar'));
+  (lead.contacts || []).forEach(c => {
+    const row = make('p', '', [c.name, c.role, c.email ? c.email + ' (' + (c.verification || 'doğrulanmadı') + ')' : 'LinkedIn profili'].filter(Boolean).join(' · '));
+    try {
+      const url = new URL(c.source_url);
+      if (['https:', 'http:'].includes(url.protocol)) {
+        const link = make('a', 'travis-source', c.kind === 'linkedin' ? 'Profili aç' : 'Kaynağı aç');
+        link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        row.append(' · ', link);
+      }
+    } catch { /* No source link for this contact. */ }
+    contacts.append(row);
+  });
+  if (!(lead.contacts || []).length) contacts.append(make('p', '', 'Henüz doğrulanmış kişi yok.'));
+  if (lead.review_status === 'approved' && (demo || ['owner','editor'].includes(view.role))) {
+    const ready = Boolean(lead.domain && ['TR','UK','US'].includes(lead.country));
+    const button = make('button','btn btn-primary apollo-find','Apollo ile karar alıcı e-postası bul');
+    button.type = 'button';
+    button.disabled = !ready || lookingUp.has(id);
+    const status = make('p','apollo-status', !ready ? 'Arama için marka alan adı ve ülke gerekli.' :
+      lookingUp.has(id) ? 'Apollo aranıyor…' : contactResults.get(id) ||
+      (demo ? 'Örnek arama · Kredi kullanılmaz.' : 'Önce kayıtlı kişiler aranır. Onayla en fazla 2 yeni kişi sorgulanır. Apollo paket kredileri ayrıdır.'));
+    status.setAttribute('role','status');
+    button.onclick = async () => {
+      if (lookingUp.has(id) || !ready) return;
+      if (!demo && !window.confirm(lead.company+' için önce kayıtlı kişilere bakılacak. Gerekirse en fazla 2 yeni kişi için Apollo paket kredisi kullanılacak. E-posta gönderilmez. Devam edilsin mi?')) return;
+      lookingUp.add(id); button.disabled = true;
+      status.textContent = 'Apollo aranıyor…';
+      try {
+        let result;
+        if (demo) {
+          const email = 'deniz@'+lead.domain;
+          const additions = lead.contacts.some(c=>c.email===email) ? [] :
+            [{name:'Deniz Demo',email,role:'Head of Growth',verification:'Örnek veri'}];
+          result = {added:additions.length,contacts:[...lead.contacts,...additions],matches:0,complete:true};
+        } else {
+          const {data} = await client.auth.getSession();
+          if (!data.session) throw Error('Oturumunuzu yenileyin.');
+          const response = await fetch('/api/travis-run',{method:'POST',
+            headers:{'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token},
+            body:JSON.stringify({action:'find_decision_makers',confirm_credit_use:true,
+              country:lead.country,space_id:lead.space_id,lead_id:id})});
+          result = await response.json();
+          if (!response.ok) throw Error(result.error || 'Apollo araması tamamlanamadı.');
+        }
+        const current = view.leads.find(item=>item.id===id);
+        if (current) {
+          current.contacts = result.contacts;
+          current.contact_status = result.complete ? 'complete' : 'incomplete';
+        }
+        contactResults.set(id,(result.added ? result.added+' yeni e-posta eklendi.' : 'Yeni doğrulanmış e-posta bulunamadı.')+
+          (demo ? ' Örnek veri, kredi kullanılmadı.' : ' Yeni kişi sorgusu '+result.matches+'.')+
+          (result.partial ? ' Aramanın bir bölümü tamamlanamadı.' : ''));
+      } catch (error) {
+        contactResults.set(id,error.message || 'Arama tamamlanamadı.');
+      } finally {
+        lookingUp.delete(id);
+        if (view.openLead === id) {
+          // Refresh just this section so unsaved notes and scroll position survive.
+          const current = view.leads.find(item=>item.id===id);
+          const box = $('travis-modal').querySelector('.apollo-contacts');
+          if (box && current) box.replaceWith(contactSection(current));
+        }
+      }
+    };
+    contacts.append(button,status);
+  }
+  return contacts;
+}
 function openLead(id) {
   view.openLead = id;
   const lead = view.leads.find(l => l.id === id), info = view.research.find(r => r.lead_id === id);
@@ -153,6 +226,7 @@ function openLead(id) {
   const details=metadata(info);
   if (details) {
     section(left,'Fırsat puanı · '+details.score+'/100','Sinyal '+details.points[0]+'/30 · İhtiyaç '+details.points[1]+'/25 · Bütçe '+details.points[2]+'/20 · Zaman '+details.points[3]+'/15 · Uyum '+details.points[4]+'/10');
+    if (details.corroborated) section(left,'Çapraz doğrulama','İki farklı kaynakta farklı gelişmeler doğrulandı.');
     section(left,'Kapasite tahmini',details.capacity);
     section(left,'Karşı görüş',details.risk);
     section(left,'İlk temas · '+details.role,details.approach);
@@ -169,40 +243,14 @@ function openLead(id) {
   });
   if (!sources.querySelector('a')) sources.append(make('p', '', 'Kaynak kaydı bulunamadı.'));
   left.append(sources);
-  const contacts = make('section', 'travis-section'); contacts.append(make('h3', '', 'Contacts · Karar alıcılar'));
-  (lead.contacts || []).forEach(c => {
-    const row = make('p', '', [c.name, c.role, c.email ? c.email + ' (' + (c.verification || 'doğrulanmadı') + ')' : 'LinkedIn profili'].filter(Boolean).join(' · '));
-    try {
-      const url = new URL(c.source_url);
-      if (['https:', 'http:'].includes(url.protocol)) {
-        const link = make('a', 'travis-source', c.kind === 'linkedin' ? 'Profili aç' : 'Kaynağı aç');
-        link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
-        row.append(' · ', link);
-      }
-    } catch { /* No source link for this contact. */ }
-    contacts.append(row);
-  });
-  if (!(lead.contacts || []).length) contacts.append(make('p', '', 'Henüz doğrulanmış kişi yok.'));
-  if (['TR', 'UK', 'US'].includes(lead.country) && lead.contact_status !== 'complete') {
-    const retry = make('button', 'btn', 'Apollo kayıtlarını kontrol et'); retry.type = 'button';
-    retry.onclick = async () => {
-      retry.disabled = true; state('Kayıtlı Apollo kişileri aranıyor…');
-      try {
-        const { data } = await client.auth.getSession();
-        const response = await fetch('/api/travis-run', { method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.session.access_token },
-          body: JSON.stringify({ action: 'enrich_lead', country: lead.country, space_id: lead.space_id, lead_id: id }) });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Kontak araması başarısız');
-        await loadTravis(); openLead(id);
-        state(result.complete ? 'İki karar alıcı doğrulandı.' :
-          result.contacts.length ? 'Bulunan iletişim bilgileri karta eklendi.' : 'Doğrulanmış kontak veya iletişim kanalı bulunamadı.');
-      } catch (error) { state(error.message, true); retry.disabled = false; }
-    };
-    contacts.append(retry);
-  }
-  right.append(contacts);
+  right.append(contactSection(lead));
   if (demo) {
+    if (lead.review_status === 'pending') {
+      const approve = make('button','btn','Örnek kartı onayla');
+      approve.type='button';
+      approve.onclick=()=>{lead.review_status='approved';render();openLead(id);};
+      right.append(approve);
+    }
     right.append(make('p','travis-hint','Örnek kart · Kayıt ve gönderim kapalı.'));
     body.append(left,right); modal.append(head,body);
     $('travis-overlay').classList.add('open');
@@ -350,6 +398,11 @@ function showReport(r) {
   if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
   for (const [source,n] of Object.entries(r.yield_by_source)) line(source+' · '+n+' kart');
   if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
+  if (r.coverage) {
+    const c=r.coverage;
+    line('Ajans arayışı '+c.agency+' · İş ilanı '+c.jobs+' · Yönetici '+c.leadership+' · Yatırım '+c.funding+' · Büyüme '+c.expansion);
+    line('Birden fazla gelişmeyle doğrulanan aday '+r.corroborated);
+  }
   for (const d of r.decisions || []) {
     const score=Number.isInteger(d.score)?' ('+d.score+'/100)':'';
     line(d.stage+' · '+d.company+score+' · '+d.reason);

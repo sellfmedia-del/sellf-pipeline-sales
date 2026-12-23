@@ -465,17 +465,21 @@ export default async function handler(req,res) {
   const { action,run_id,lead_id }=req.body;
   const validId=id=>typeof id==='string' && /^[0-9a-f-]{36}$/i.test(id);
   try {
-    if (action==='enrich_lead' && validId(lead_id)) {
-      const [lead]=await db('travis_leads?select=id,domain,contacts&id=eq.'+lead_id+
-        '&space_id=eq.'+space[0].id+'&country=eq.'+countryCode);
-      if (!lead) return res.status(404).json({error:'Kart bulunamadı'});
-      const saved=await contacts({country:countryCode,domain:lead.domain,required:2},{},true);
-      const merged=[...(lead.contacts||[])];
-      for (const p of saved) if (!merged.some(c=>c.email===p.email)) merged.push(p);
-      const complete=merged.filter(c=>c.email && c.kind!=='general').length>=2;
-      if (merged.length>(lead.contacts||[]).length) await db('travis_leads?id=eq.'+lead_id,
-        {method:'PATCH',body:{contacts:merged,contact_status:complete?'complete':'incomplete'}});
-      return res.status(200).json({contacts:merged,complete});
+    if (action==='find_decision_makers' || action==='enrich_lead') {
+      if (!validId(lead_id)) return res.status(400).json({error:'Geçersiz kart.'});
+      const manual = action==='find_decision_makers';
+      if (manual && req.body.confirm_credit_use !== true)
+        return res.status(400).json({error:'Apollo paket kredisi için onay gerekli.'});
+      if (!process.env.APOLLO_API_KEY) return res.status(503).json({error:'Apollo bağlantısı tanımlı değil.'});
+      const { enrichApproved } = await import('../travis/card-contacts.mjs');
+      try {
+        return res.status(200).json(await enrichApproved(db,contacts,{
+          id:lead_id,country:countryCode,space:space[0].id,role:member[0].role,confirmed:manual
+        }));
+      } catch (e) {
+        if ([403,409,422].includes(e.status)) return res.status(e.status).json({error:e.message});
+        return res.status(502).json({error:'Apollo kontrolü tamamlanamadı. Kartı ve paket kullanımını kontrol edin.'});
+      }
     }
     if (action==='start') {
       if (!['ANTHROPIC_API_KEY','GEMINI_API_KEY','APOLLO_API_KEY','TAVILY_API_KEY','APIFY_API_TOKEN'].every(k=>process.env[k]))

@@ -16,6 +16,10 @@ const SIGNALS = [
   'US established brand observable ecommerce sales funnel or CRM gap'
 ];
 const FEEDS_US = [
+  ['Marketing Dive', 'https://www.marketingdive.com/feeds/news/'],
+  ['Digital Commerce 360', 'https://www.digitalcommerce360.com/feed/'],
+  ['Modern Retail', 'https://www.modernretail.co/feed/'],
+  ['TechCrunch Startups', 'https://techcrunch.com/category/startups/feed/'],
   ['PR Newswire', 'https://www.prnewswire.com/rss/news-releases-list.rss'],
   ['GlobeNewswire', 'https://www.globenewswire.com/RssFeed/subjectcode/27-Product%20%2F%20Services/feedTitle/GlobeNewswire%20-%20Product%20%2F%20Services'],
   ['Retail Dive', 'https://www.retaildive.com/feeds/news/'],

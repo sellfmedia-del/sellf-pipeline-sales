@@ -15,6 +15,9 @@ const SIGNALS = [
   'UK established brand observable ecommerce sales funnel or CRM gap'
 ];
 const FEEDS_UK = [
+  ['Retail Sector', 'https://www.retailsector.co.uk/feed/'],
+  ['UKTN', 'https://www.uktech.news/feed'],
+  ['City AM', 'https://www.cityam.com/feed/'],
   ['Retail Gazette', 'https://www.retailgazette.co.uk/feed/'],
   ['TheIndustry.fashion', 'https://www.theindustry.fashion/feed/'],
   ['TheIndustry.beauty', 'https://theindustry.beauty/feed/'],

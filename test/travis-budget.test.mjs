@@ -127,7 +127,8 @@ test('if enough free sources are present, skip all optional providers', async ()
       [0, 1].map((n) =>
         Promise.resolve(
           Array.from({ length: 25 }, (_, i) => ({
-            title: 'Confirmed retail launch by new company in Istanbul ' + n + '-' + i,
+            title: ['Confirmed retail launch in Istanbul', 'Company hiring SEO director', 'Brand appoints new CMO',
+              'Brand seeks advertising agency', 'Brand raises $20 million in funding'][i%5] + ' in the Istanbul market ' + n + '-' + i,
             url: 'https://x' + n + '.example/' + i,
             published_date: new Date().toISOString(),
             source_type: 'rss',

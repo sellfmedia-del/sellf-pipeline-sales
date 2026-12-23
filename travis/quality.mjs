@@ -1,3 +1,4 @@
+import { excludedSource, excludedBuyer, signals, signalRank } from './signals.mjs';
 import { originClaim } from './origin.cjs';
 
 export const trim = (s, n = 300) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
@@ -43,12 +44,12 @@ const roundup = /^(?:in review|editors.? (?:picks|top reads)|how to|why |what |t
 export function potential(row) {
   const title = plain(row.title);
   const body = plain(row.content).replace(/^[^:]{1,45}:\s+/, '');
-  return !roundup.test(title) && (action.test(title) || action.test(body.slice(0, 320)));
+  return !roundup.test(title) && (signals(row).length > 0 || action.test(title) || action.test(body.slice(0, 320)));
 }
 export function opportunityCount(rows) {
   return new Set(rows.filter(potential).map(r => key(r.source_type === 'linkedin_post' ? r.content : r.title))).size;
 }
-export function selectSources(rows, seen) {
+export function selectSources(rows, seen, country) {
   const unique = new Map();
   for (const row of rows) {
     const url = canonical(row.url);
@@ -56,6 +57,7 @@ export function selectSources(rows, seen) {
     const content = trim(plain(row.content || row.snippet), 1800),
       title = trim(plain(row.title), 180);
     if ((content + title).length < 35) continue;
+    if (excludedSource({title, content, url}, country)) continue;
     unique.set(url, {
       url,
       title,
@@ -66,7 +68,7 @@ export function selectSources(rows, seen) {
   }
   // Round-robin across publishers, giving commercial headlines priority.
   const hosts = new Map();
-  for (const row of [...unique.values()].sort((a, b) => Number(potential(b)) - Number(potential(a)))) {
+  for (const row of [...unique.values()].sort((a,b) => signalRank(b) - signalRank(a) || Number(potential(b)) - Number(potential(a)))) {
     const host = new URL(row.url).hostname;
     if (!hosts.has(host)) hosts.set(host, []);
     hosts.get(host).push(row);
@@ -110,6 +112,7 @@ export function shortlist(picks, rows, known, onSkip = () => {}) {
     let reason;
     if (key(company).length < 2 || !key(row.title + ' ' + row.content).includes(key(company)))
       reason = 'Haber metninde marka adı doğrulanamadı';
+    else if (excludedBuyer(company, domain)) reason = 'Özel sektör alıcı markası değil';
     else if (brands.has(key(company)) || brands.has(domain))
       reason = 'Mevcut veya tekrarlanan marka';
     else if (!/^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(domain))
@@ -141,6 +144,8 @@ export function qualify(verdict, item, country, reject = () => null) {
   if (verdict.points[4] < 5) return reject('Hedef müşteri profiline uyum zayıf');
   const { row, company, domain, site } = item;
   const source = row.title + ' ' + row.content;
+  if (excludedBuyer(company, domain, site) || excludedSource(row,country))
+    return reject('Özel sektör alıcı markası değil');
   if (!fresh(row.published_date)) return reject('Haber güncel değil');
   if (!key(site).includes(key(company)) || !key(source).includes(key(company)))
     return reject('Marka adı kaynaklarla eşleşmiyor');
@@ -158,6 +163,11 @@ export function qualify(verdict, item, country, reject = () => null) {
   if (geographicSource !== row.url)
     proof.push({ url: geographicSource, title: company, fact: trim(place, 350) });
   else if (place !== verdict.fact) proof[0].fact += ' · ' + trim(place, 350);
+  const extra = item.related;
+  if (extra && fresh(extra.published_date) && supported(verdict.support, extra.excerpt) &&
+      key(verdict.support).includes(key(company)) && signals({title:verdict.support}).some(t => extra.tags.includes(t))) {
+    proof.push({url:extra.url, title:extra.title, fact:trim(verdict.support,350)});
+  }
   return {
     company,
     domain,
@@ -166,6 +176,7 @@ export function qualify(verdict, item, country, reject = () => null) {
     points: verdict.points,
     confidence: verdict.confidence,
     proof,
+    corroborated: proof.some(p => p.url === extra?.url),
     source: row.source_type,
     date: row.published_date,
     signal: trim(verdict.signal, 500),
@@ -195,4 +206,30 @@ export function outcomes(leads, interactions, columns, country) {
       rejected.push(trim(lead.review_reason, 120).replace(/\S+@\S+|\+?[\d ()-]{8,}/g, '…'));
   }
   return { stats, rejected };
+}
+
+// A syndicated headline, tracking URL or a second copy of the same event
+// cannot count as a second trigger. Never submit a guessed brand alias.
+export function linkSignals(items, rows) {
+  const publisher = url => new URL(url).hostname.replace(/^www[.]/,'');
+  for (const item of items) {
+    const name = key(item.company);
+    if (name.length < 3) continue;
+    const original = signals(item.row);
+    if (!original.length) continue;
+    for (const row of rows) {
+      if (publisher(row.url) === publisher(item.row.url) || key(row.title) === key(item.row.title) ||
+          key(row.content) === key(item.row.content)) continue;
+      const text = trim(row.title+' '+row.content, 2000);
+      const at = text.toLowerCase().indexOf(item.company.toLowerCase());
+      if (at < 0 || /[\p{L}\p{N}]/u.test(text[at-1] || '') ||
+          /[\p{L}\p{N}]/u.test(text[at+item.company.length] || '')) continue;
+      const excerpt = text.slice(Math.max(0, at-60), at+225);
+      const tags = signals({title:excerpt}).filter(t => !original.includes(t));
+      if (!tags.length) continue;
+      item.related = {url:row.url, title:row.title, published_date:row.published_date, tags, excerpt};
+      break;
+    }
+  }
+  return items.sort((a,b)=>Number(Boolean(b.related))-Number(Boolean(a.related)));
 }

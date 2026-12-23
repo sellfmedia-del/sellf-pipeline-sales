@@ -18,40 +18,38 @@ function parse(text, field) {
   return data[field];
 }
 
-const geo = { TR: 'Türkiye', UK: 'United Kingdom', US: 'US-founded or US-headquartered brands' };
-const topics = {
-  TR: [
-    'ajans arayışı pazarlama ortağı',
-    'yeni CEO CMO atandı',
-    'yeni ürün lansmanı ihracat',
-    'e-ticaret yatırım satış kanalı',
-  ],
-  UK: [
-    'UK marketing agency pitch',
-    'new CMO ecommerce',
-    'new retail launch distribution',
-    'UK expansion funding',
-  ],
-  US: [
-    'US marketing agency RFP',
-    'American brand new CMO',
-    'US brand launches DTC',
-    'US expansion wholesale funding',
-  ],
-};
-
-export function plan(country, history) {
-  const list = topics[country];
-  const focus = history.best || list[Math.floor(Date.now() / 86400000) % list.length];
-  return {
-    news: geo[country] + ' ' + focus,
-    direct:
-      country === 'TR'
-        ? 'site:kap.org.tr yeni yatırım ihracat marka satış kanalı'
-        : geo[country] + ' brand newsroom announces expansion new product or retail channel',
-    linkedin: list.slice(0, 2),
-    focus,
-  };
+const geo = { TR: 'Türkiye', UK: 'United Kingdom', US: 'US headquartered American' };
+export function plan(country, history = {}, counts = {}, previous = '') {
+  const tr = country === 'TR';
+  const market = geo[country];
+  // Avoid repeating an identical paid query on consecutive runs.
+  const sectors = tr ? ['perakende', 'tüketici markası', 'üretici marka'] :
+    ['retail', 'consumer goods', 'DTC'];
+  const slot = (sectors.indexOf(previous) + 1) % sectors.length;
+  const focus = sectors[slot];
+  const target = market + ' ' + focus;
+  const negative = tr ? '-belediye -bakanlık -kamu' : '-government -police -council -nonprofit';
+  const news = tr
+    ? 'marka yeni yatırım aldı OR ihracata başladı OR yeni pazara açıldı OR ürün lansmanı'
+    : 'brands "funding" OR "new distribution" OR "launches" OR "enters new market"';
+  const hiring = tr
+    ? 'marka kariyer "e-ticaret" OR "growth" OR "performans pazarlama" OR "SEO" OR "CRM" iş ilanı'
+    : 'brand careers hiring "performance marketing" OR "head of growth" OR "ecommerce" OR "SEO" OR "CRM"';
+  const posts = tr ? [
+    'markamız için dijital ajans arıyoruz',
+    'yeni pazarlama direktörü atandı',
+    'markamız yeni satış kanalı ihracat'
+  ] : [
+    'brand looking for a marketing agency',
+    'brand appoints new CMO',
+    'brand launches new retail channel'
+  ];
+  const groups = ['agency','leadership','expansion'];
+  const linkedin = groups.map((tag,i) => ({ tag, q:target+' '+posts[i] }))
+    .sort((a,b) => (counts[a.tag] || 0) - (counts[b.tag] || 0)).map(x=>x.q);
+  const prior = sectors.includes(history.best) && previous !== history.best ? history.best : focus;
+  return { news: [market, prior, news, negative].join(' '), direct: [target, hiring, negative].join(' '),
+    linkedin, focus:prior };
 }
 
 export async function linkedin(queries) {
@@ -176,46 +174,67 @@ export function contact(p, domain, country = '') {
 // One standard business-email match at a time. Never initiate waterfall,
 // personal email, mobile, credit purchase or a paid secondary fallback.
 export async function contacts(candidate, usage, savedOnly = false) {
-  const { domain, required } = candidate,
-    found = [];
+  const { domain, required, manual, existing = [] } = candidate;
+  usage.matches ??= 0;
+  const found = [];
   if (!domain || !required) return found;
+  const limit = manual ? 2 : 8;
+  const relevant = p => !manual || /marketing|growth|commerce|digital|acquisition|brand|crm|performance|pazarlama|dijital|e-ticaret|marka|(?:^|\b)(?:ceo|cmo|founder|owner|general manager|president|managing director|chief executive officer)\b|kurucu|genel müdür/i.test(p.title);
+  const known = p => existing.concat(found).some(c => c.email && (
+    (p.id && c.apollo_id === p.id) ||
+    (p.email && c.email.toLowerCase() === p.email.toLowerCase()) ||
+    (p.linkedin_url && c.source_url === p.linkedin_url) ||
+    (p.name && key(c.name) === key(p.name))));
   function add(p) {
+    if (!p || !relevant(p)) return;
     const c = contact(p, domain, candidate.country);
-    if (c && !found.some((x) => x.email === c.email || key(x.name) === key(c.name))) found.push(c);
+    const id = p.person_id || p.id;
+    if (c && !known({...c,id})) found.push(id ? {...c,apollo_id:id} : c);
   }
   try {
     const saved = await apollo('contacts/search', { q_keywords: domain, page: 1, per_page: 25 });
     for (const p of saved.contacts || []) add(p);
   } catch {
     usage.savedUnavailable = true;
+    if (manual) usage.partial = true;
   }
-  if (savedOnly || found.length >= required || usage.matches >= 8) return found.slice(0, required);
-  const { people = [] } = await apollo('mixed_people/api_search', {
-    q_organization_domains_list: [domain],
-    person_seniorities: ['owner', 'founder', 'c_suite', 'vp', 'head', 'director'],
-    page: 1,
-    per_page: 30,
-  });
-  const priority = (p) =>
-    Number(key(p.title) === key(candidate.role)) * 3 +
-    Number(/marketing|growth|commerce|pazarlama|cmo/i.test(p.title)) * 2 +
-    Number(key(p.first_name) && key(candidate.signal).includes(key(p.first_name)));
-  const ordered = people
-    .filter((p) => p.id && p.has_email !== false && senior.test(p.title))
-    .sort((a, b) => priority(b) - priority(a));
-  let attempts = 0;
-  for (const p of ordered) {
-    if (found.length >= required || usage.matches >= 8 || attempts >= required + 1) break;
-    attempts++;
-    usage.matches++;
-    const { person } = await apollo('people/match', {
-      id: p.id,
-      reveal_personal_emails: false,
-      reveal_phone_number: false,
-      run_waterfall_email: false,
-      run_waterfall_phone: false,
+  if (savedOnly || found.length >= required || usage.matches >= limit) return found.slice(0, required);
+  try {
+    const { people = [] } = await apollo('mixed_people/api_search', {
+      q_organization_domains_list: [domain],
+      person_seniorities: ['owner', 'founder', 'c_suite', 'vp', 'head', 'director'],
+      page: 1,
+      per_page: 30,
     });
-    if (person?.id === p.id) add(person);
+    const priority = (p) =>
+      Number(key(p.title) === key(candidate.role)) * 3 +
+      Number(/marketing|growth|commerce|pazarlama|cmo/i.test(p.title)) * 2 +
+      Number(key(p.first_name) && key(candidate.signal).includes(key(p.first_name)));
+    const ordered = people
+      .filter((p) => p.id && p.has_email !== false && senior.test(p.title) && relevant(p) && !known(p) &&
+        (!manual || (!/former|assistant to|ex-director|talent|recruitment|human resources/i.test(p.title) &&
+          (!p.organization?.primary_domain || domainOf(p.organization.primary_domain) === domain))))
+      .sort((a, b) => priority(b) - priority(a));
+    const seen = new Set();
+    let attempts = 0;
+    for (const p of ordered) {
+      if (found.length >= required || usage.matches >= limit || attempts >= required + 1) break;
+      if (known(p) || seen.has(p.id)) continue;
+      seen.add(p.id);
+      attempts++;
+      usage.matches++;
+      const { person } = await apollo('people/match', {
+        id: p.id,
+        reveal_personal_emails: false,
+        reveal_phone_number: false,
+        run_waterfall_email: false,
+        run_waterfall_phone: false,
+      });
+      if (person?.id === p.id) add(person);
+    }
+  } catch (err) {
+    if (!manual || !found.length) throw err;
+    usage.partial = true;
   }
   return found.slice(0, required);
 }

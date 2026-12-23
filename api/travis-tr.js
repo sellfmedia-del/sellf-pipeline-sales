@@ -10,10 +10,13 @@ const SIGNALS = [
   'yıllık pazarlama planı ve ajans sözleşmesi dönemi', 'veri CRM site satış altyapısı açığı'
 ];
 const FEEDS_TR = [
+  ['Campaign Türkiye', 'https://www.campaigntr.com/feed/'],
+  ['Marketing Türkiye', 'https://www.marketingturkiye.com.tr/feed/'],
+  ['Webrazzi', 'https://webrazzi.com/feed/'],
+  ['Bloomberg HT', 'https://www.bloomberght.com/rss'],
   ['Dünya', 'https://www.dunya.com/rss'],
   ['Ekonomim', 'https://www.ekonomim.com/export/rss'],
   ['Webrazzi Yatırım', 'https://webrazzi.com/kategori/yatirim/feed'],
-  ['Marketing Türkiye', 'https://www.marketingturkiye.com.tr/rss'],
   ['TİM', 'https://tim.org.tr/tr/feed'],
   ['İHKİB', 'https://www.ihkib.org.tr/feed'],
   ['İKMİB', 'https://ikmib.org.tr/feed'],

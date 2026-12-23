@@ -37,7 +37,7 @@ test('RSS round keeps dated entries and checkpoints despite failed feeds', async
     assert.equal(result.phase, 4);
     assert.equal(result.found, 1);
     assert.equal(writes[0].body[0].url, 'https://example.com/lansman');
-    assert.equal(patches.at(-1).strategy.errors.length, 9);
+    assert.equal(patches.at(-1).strategy.errors.length, 12);
   } finally { globalThis.fetch = original; }
 });
 
