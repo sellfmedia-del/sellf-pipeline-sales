@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { simulate } from '../travis/preview.mjs';
+import { simulate, sampleDirectory } from '../travis/preview.mjs';
 import { discovery, queries, evidenceFor, uniqueBrands } from '../travis/brands.mjs';
 import { brandPage } from '../api/travis-run.js';
 
@@ -33,6 +33,7 @@ test('government, agencies, repeated CRM names, recent targets and non-brand hos
   let calls=0;
   const {result}=await simulate('UK',(io,tables)=>{
     tables.leads.push({company:'Acorn Lane'});
+    io.directory=async()=>sampleDirectory([{company:'Petal',domain:'petal.example'},{company:'Foam',domain:'foam.example'}]);
     io.screen=async()=>[acorn,{company:'Petal',domain:'petal.example'},{company:'Foam',domain:'foam.example'}];
     io.page=async url=>url.includes('petal')?'Petal UK an independent personal blog':'Foam UK shop. We are a digital agency';
     for(const name of ['feeds','linkedin','search','judge','contacts'])io[name]=()=>{calls++;return [];};
@@ -62,6 +63,7 @@ test('brand-specific queries cover six buyers within existing request limits acr
 
 test('no Claude or Apollo on unrelated, undated, stale, index-only or duplicate mentions',async()=>{
   const {result}=await simulate('US',io=>{
+    io.directory=async()=>sampleDirectory([acorn]);
     io.screen=async()=>[acorn];
     io.page=async()=>'Acorn Lane American company shop. We are hiring a CRM manager.';
     io.feeds=()=>[Promise.resolve([row('Acorn Laneway opens a new online store'),
@@ -89,6 +91,7 @@ test('dated official hiring detail works alone, undated navigation and other dom
   assert.deepEqual(brandPage(item,url,'lane.example'),{});
   let verdicts=0;
   const {result}=await simulate('US',io=>{
+    io.directory=async()=>sampleDirectory([acorn]);
     io.screen=async()=>[acorn];
     io.inspect=async link=>{
       if(link===url.href)return {...home,text:'Acorn Lane is an American company. Shop our products.'};

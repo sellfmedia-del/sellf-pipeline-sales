@@ -227,6 +227,10 @@ function openLead(id) {
   if (details) {
     section(left,'Fırsat puanı · '+details.score+'/100','Sinyal '+details.points[0]+'/30 · İhtiyaç '+details.points[1]+'/25 · Bütçe '+details.points[2]+'/20 · Zaman '+details.points[3]+'/15 · Uyum '+details.points[4]+'/10');
     if (details.corroborated) section(left,'Çapraz doğrulama','İki farklı kaynakta farklı gelişmeler doğrulandı.');
+    if (details.discovery) {
+      section(left,'Marka kaynağı',details.discovery.kind+(details.discovery.date?' · '+details.discovery.date:''));
+      sourceLink(left,details.discovery);
+    }
     if (details.siteFindings?.length) {
       section(left,'Site denetimi',(details.observedAt||'').slice(0,10)+' · '+details.siteFindings.join(' · '));
     }
@@ -389,6 +393,15 @@ function metadata(info) {
   } catch { return null; }
 }
 const money=kurus=>(kurus/100).toFixed(2).replace('.',',')+' TL';
+function sourceLink(parent,source) {
+  try {
+    const url=new URL(source.url);
+    if (url.protocol!=='https:' || url.username || url.password) return;
+    const link=make('a','travis-source',url.hostname);
+    link.href=url.href; link.rel='noopener noreferrer'; link.target='_blank';
+    parent.append(link);
+  } catch {}
+}
 function showReport(r) {
   state(demo?'Örnek sonuç · Harcama yok':'Araştırma tamamlandı');
   $('budget').textContent='Ayrılan '+money(r.kurus)+' / 10 TL';
@@ -397,14 +410,31 @@ function showReport(r) {
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
-  const labels={news:'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude',recheck:'Ek kanıt kontrolü'};
+  const labels={news:r.discovery?'Marka keşfi':'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude',recheck:'Ek kanıt kontrolü'};
   line(Object.entries(r.reserved).map(([k,v])=>labels[k]+' '+money(v)).join(' · '));
   if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
-  for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source)+' · '+n+' kart');
+  for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source==='ad_library'?'Reklam ve site denetimi':source)+' · '+n+' kart');
   if (Number.isInteger(r.researched)) {
     line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
     line(r.signals+' güncel gelişme · '+r.matched+' marka değerlendirmeye geçti');
   } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
+  if (r.discovery) {
+    const d=r.discovery;
+    line(d.directories+' dizin kaydı · '+d.sources+' sektör ve arama kaynağı · '+d.ads+' tarihli reklam kaydı');
+    line((d.selectedAds||0)+' reklam veren araştırıldı · '+(d.adReviews||0)+' marka reklam ve site bulgusuyla değerlendirmeye geçti');
+    if (r.origins?.length) {
+      const detail=make('details','');
+      detail.append(make('summary','','Markaların kaynakları ve ekip büyüklüğü'));
+      for(const origin of r.origins){
+        const band=origin.size==='target'?'20–250 çalışan':origin.size==='small'?'20’den az çalışan':'Çalışan sayısı doğrulanamadı';
+        detail.append(make('p','',[origin.company,origin.kind,origin.date,band].filter(Boolean).join(' · ')));
+        sourceLink(detail,origin);
+        if (origin.teamPage) sourceLink(detail,{url:origin.teamPage});
+      }
+      detail.append(make('p','','Reklam tarihi, dizindeki gözlem tarihidir. Bütçe ve hizmet alım niyeti ayrıca değerlendirilir.'));
+      box.append(detail);
+    }
+  }
   if (r.audits?.length) {
     const findings=r.audits.filter(a=>a.findings.length).length;
     line(findings+' markada site bulgusu · '+r.siteOnly+' marka haber olmadan değerlendirmeye geçti');

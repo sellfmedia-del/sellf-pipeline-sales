@@ -120,6 +120,15 @@ export function qualify(verdict, item, country, reject = () => null) {
     return reject('Özel sektör alıcı markası değil');
   const live = row.source_type==='site_audit';
   const audit = item.audit;
+  const ad=item.origin?.ad;
+  const paid=row.source_type==='ad_library';
+  if (paid) {
+    if (!ad || ad.company!==company || ad.domain!==domain || ad.url!==row.url || ad.date!==row.published_date ||
+        !/^https:\/\/(?:adpackery\.com\/brands\/[a-z0-9-]+|adradar\.digital\/ads\/[a-z0-9-]+\/)$/i.test(ad.url) ||
+        !audit?.issues?.length || !fresh(audit.observedAt) || !fresh(ad.date) || row.title!==ad.fact)
+      return reject('Reklam kaydı veya hizmet ihtiyacı doğrulanamadı');
+    if (verdict.fact!==ad.fact) return reject('Reklam alıntısı kayıtla eşleşmedi',true);
+  }
   if (live) {
     if (!liveEvidence(audit,domain) || row.url!==audit.campaign.url || row.content!==audit.campaign.fact ||
         row.published_date!=null) return reject('Site gözlemi veya ticari kanıt geçersiz');
@@ -154,7 +163,7 @@ export function qualify(verdict, item, country, reject = () => null) {
     }
   }
   // A visible campaign is not an agency brief. Limit weak or unscaled observations to monitoring.
-  const monitorOnly = live && rank.required && (!audit.issues[0].strong || !measured ||
+  const monitorOnly = (live || paid) && rank.required && (!audit.issues[0].strong || !measured ||
     verdict.points[2]===0 || verdict.confidence!=='high');
   if (monitorOnly) rank.required=0;
   const extra = item.related;
@@ -175,6 +184,7 @@ export function qualify(verdict, item, country, reject = () => null) {
     corroborated,
     observedAt: audit?.observedAt,
     siteFindings: audit?.issues?.map(i=>i.kind),
+    discovery:item.origin && {kind:item.origin.kind,url:item.origin.url,date:ad?.date,size:item.size},
     watchReason: monitorOnly ? 'Site bulgusu, ticari ölçek veya güven düzeyi kart için yetersiz' : undefined,
     source: row.source_type,
     date: row.published_date,

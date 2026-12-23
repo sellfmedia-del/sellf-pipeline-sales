@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { advance, version, judgePrompt } from '../travis/engine.mjs';
-import { simulate } from '../travis/preview.mjs';
+import { simulate, sampleDirectory } from '../travis/preview.mjs';
 import { opportunityCount, selectSources, shortlist, potential } from '../travis/quality.mjs';
 import { judge } from '../travis/providers.mjs';
 
@@ -20,6 +20,7 @@ test('publisher names, roundups and repeat headlines do not suppress targeted se
   assert.equal(opportunityCount([...feeds, launch, { ...launch, url: launch.url+'a' }]), 1);
   const calls = [];
   const { result } = await simulate('UK', io => {
+    io.directory=async()=>sampleDirectory([{company:'Northshore',domain:'northshore.example'}]);
     io.feeds = () => [Promise.resolve(feeds)];
     io.search = async (_, kind) => { calls.push(kind); return kind === 'direct' ? [launch] : []; };
     io.linkedin = async () => { calls.push('linkedin'); return []; };
@@ -69,6 +70,7 @@ test('backup brand takes the place of a failed homepage before review', async ()
   const names = Array.from({length:7}, (_,i) => 'SampleCo'+i);
   const {result} = await simulate('UK', io => {
     io.feeds = () => [Promise.resolve(names.map((n,i)=>source(n+' opens a London store', i)))];
+    io.directory=async()=>sampleDirectory(names.map(company=>({company,domain:company.toLowerCase()+'.example'})));
     io.screen = async () => names.map((company,index)=>({company,index,domain:company.toLowerCase()+'.example'}));
     io.page = async url => (names.slice(1).find(n => url.includes(n.toLowerCase())) || '') + ' UK retail';
     io.judge = async () => names.slice(1).map((_,index)=>({index,country:'UK',match:false,risk:'No commercial need'}));
@@ -98,8 +100,9 @@ test('once only, recover fresh events overlooked by an empty legacy UK run', asy
       return [];
     };
     const io={rate:async()=>70,feeds:()=>[Promise.resolve([item])],search:async()=>[],linkedin:async()=>[]};
+    io.directory=async()=>sampleDirectory([{company:'Newco',domain:'newco.example'}]);
     io.screen=async prompt=>{
-      assert.equal(prompt.includes('Newco'),!already);
+      assert.equal(prompt.includes(item.title),!already);
       return [{company:'Newco',domain:'newco.example'}];
     };
     io.page=async ()=>'Newco UK retail';

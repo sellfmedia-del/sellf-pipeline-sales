@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {auditBrand,siteSnapshot,liveEvidence} from '../travis/site-audit.mjs';
 import {qualify} from '../travis/quality.mjs';
 import {judgePrompt} from '../travis/engine.mjs';
-import {simulate,sampleAudit} from '../travis/preview.mjs';
+import {simulate,sampleAudit,sampleDirectory} from '../travis/preview.mjs';
 
 const domain='lumavale.example', base='https://'+domain, company='LumaVale';
 const site='LumaVale is an American company with 40 stores';
@@ -136,6 +136,7 @@ test('site-only candidate survives missing news, with pending approval and separ
 
 test('a checkout problem alone spends no Claude or Apollo budget and never yields a lead',async()=>{
   const {result}=await simulate('US',io=>{
+    io.directory=async()=>sampleDirectory([{company,domain}]);
     io.screen=async()=>[{company,domain}];
     io.search=async()=>[];
     io.inspect=async (url,host,sample)=>({text:site+' shop',store:sample?page('Shop now. '+checkout,url):null});
@@ -152,6 +153,7 @@ test('a strong late candidate is researched and no other selected brand loses pa
   const buyers=Array.from({length:16},(_,i)=>({company:'Brand'+i,domain:'brand'+i+'.example'}));
   const searched=[], checked=new Set();
   const {result}=await simulate('US',io=>{
+    io.directory=async()=>sampleDirectory(buyers);
     io.screen=async()=>buyers;
     io.inspect=async (url,host,audit)=>{
       const buyer=buyers.find(b=>b.domain===host);

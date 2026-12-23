@@ -17,7 +17,8 @@ import {
   territory,
 } from './quality.mjs';
 import { coverage, signals, signalRank, excludedBuyer } from './signals.mjs';
-import { discovery, uniqueBrands, verifyBrand, officialRows, evidenceFor, queries } from './brands.mjs';
+import { employeeBand, sourcePool } from './sourcing.mjs';
+import { verifyBrand, officialRows, evidenceFor, queries } from './brands.mjs';
 
 const iso = () => new Date().toISOString();
 export const version = 'travis-10-v1';
@@ -93,6 +94,7 @@ function evidence(item, index, country, retry, size) {
   const audit = item.audit;
   const checks = audit?.issues.length ? {
     observed:audit.observedAt.slice(0,10),
+    channel:item.origin?.ad?.platform,
     issues:audit.issues.slice(0,2).map(i=>[i.kind,...i.proof.map(p=>trim(p.fact,60))]),
     scaleEvidence:audit.scale?.fact,
     tags:audit.tags
@@ -104,6 +106,7 @@ function evidence(item, index, country, retry, size) {
   const text = trim(row.title + ' ' + row.content, 3400);
   const limit = Math.floor(size * 0.56);
   const piece = { index, company, domain, date: row.published_date,
+    adRecord:row.source_type==='ad_library'?row.title:undefined,
     checks, news: text.slice(0, limit), site: extract(site, company, country, size - limit) };
   if (item.related && !retry) {
     piece.other = {date:item.related.published_date, text:item.related.excerpt};
@@ -161,6 +164,7 @@ export function judgePrompt(items, country, retry = false) {
     'Return one verdict per index. Reject weak fit, generic PR, old events, unproven country, wrong buyer or industry. Explain rejections in risk. All quotes exact contiguous 12-180 chars. ' +
     'Separate commercial triggers from buying intent. Never infer demand from expansion alone. No invented spend or procurement. ' +
     (auditing ? 'Checks are sampled HTML observations, not publication dates. Tags never prove spend or absence. For campaign instead of news, fact must quote the commercial trigger (brief, new channel or customer offer with amount). Connect the observed issue to a concrete commercial goal and service. Neither a discount nor a defect proves intent. Reject weak links. No inferred revenue loss. ' : '') +
+    (items.some(t=>t.row.source_type==='ad_library')?'For ad records quote the full ad title as fact. Date is the source snapshot. Ads alone never prove agency need, location, scale or spend. Require a related observed issue and credible commercial impact. ':'') +
     'For news, fact must quote the event. Geography must quote the site or news explicitly proving market (US origin required). Scale must quote literal size evidence or be empty. ' +
     'Score integers: buying intent 0-30, need 0-25, capacity 0-20 (0 if unknown), urgency 0-15, ICP 0-10. confidence high or medium. ' +
     'Write remaining fields in Turkish, <100 chars each: event, hypothesis, specific Sellf service, timing, counterargument, decision maker role, opening pitch, capacity estimate. No contact guesses.\n';
@@ -190,6 +194,8 @@ export function report(state, usage) {
     decisions: usage.decisions || [],
     unselected: usage.unselected || [],
     focus: usage.focus,
+    discovery:usage.discovery,
+    origins:usage.origins,
     researched: usage.researched,
     matched: usage.matched,
     signals: usage.signals,
@@ -227,11 +233,9 @@ async function collect(db, run, io, state, usage, reserve) {
     for (const row of retry) seen.delete(row.url);
     raw.push(...retry);
   }
-  const {focus,prompt} = discovery(country,history.best,prior,raw);
-  Object.assign(usage,{focus, decisions:[], qualified:0, researched:0, matched:0, signals:0});
-  if (!(await reserve('gemini'))) throw Error('Marka araştırma bütçesi yetersiz');
-  const recent = new Set(prior.flatMap(r=>r.usage?.brand_domains || []));
-  const pool = uniqueBrands(await io.screen(prompt),known,recent,(item,reason)=>record(usage,item,'Hedef kitle',reason));
+  Object.assign(usage,{decisions:[],qualified:0,researched:0,matched:0,signals:0});
+  const {pool,events}=await sourcePool(io,country,history,prior,raw,known,usage,state,reserve,
+    (item,reason)=>record(usage,item,'Hedef kitle',reason));
   usage.shortlisted = pool.length;
   const market = territory[country] || /founded in|headquartered|American (brand|company)|US-based/i;
   // Two bounded batches leave time for redirects, market evidence and the checkpoint.
@@ -241,26 +245,46 @@ async function collect(db, run, io, state, usage, reserve) {
     const checked = await Promise.all(batch.map(item=>verifyBrand(item,io,country,market)));
     checked.forEach((target,i)=>{
       if (target.reason) record(usage,batch[i],'Site',target.reason);
-      else verified.push(target);
+      else {
+        target.size=employeeBand(target.teamText || target.site);
+        delete target.teamText;
+        target.linksFound=evidenceFor(target,events).filter(r=>!seen.has(r.url));
+        if (target.size==='large') record(usage,target,'Hedef kitle','Resmî sitede 250 üzeri çalışan bilgisi');
+        else if (io.seedSearch && !target.store?.sales && !target.store?.links?.product.length &&
+          !/add to cart|shop now|online store|sepete ekle|satın al/i.test(target.site))
+          record(usage,target,'Hedef kitle','Doğrudan e-ticaret kanalı doğrulanamadı');
+        else verified.push(target);
+      }
     });
   }
   // A later prospect with first-party evidence can displace an earlier generic shop.
   // Discovery signals order the queue only. They never add qualification points.
   const weight = t=>Number(market.test(t.site))*4 + Number(!!t.store?.campaign)*2 +
+    Number(!!t.origin?.ad)*5 + Math.min(9,signalRank(t.linksFound[0]||{title:''})) +
+    (t.size==='target'?5:t.size==='small'?-3:0) +
     Number(!!t.store?.sales) + Number(!!t.store?.scale) + Number(!!t.store?.checkout);
   verified.sort((a,b)=>weight(b)-weight(a));
   state.targets = verified.slice(0,6);
   for (const item of verified.slice(6)) record(usage,item,'Yedek','Bu turda altı markaya ulaşıldı');
   usage.verified = verified.length;
   usage.brand_domains = state.targets.map(t=>t.domain);
+  usage.origins=state.targets.map(t=>({company:t.company,kind:t.origin.kind,url:t.origin.url,
+    date:t.origin.ad?.date,size:t.size,teamPage:t.size?t.teamPage:undefined}));
+  usage.discovery.selectedAds=state.targets.filter(t=>t.origin.ad).length;
   if (!usage.verified) {
-    state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
+    if (usage.reserved.gemini) state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
     delete state.targets;
     state.phase = 4;
     return;
   }
-  state.recovery = raw.filter(row=>state.targets.some(t=>evidenceFor(t,[row]).length));
-  usage.recovered_urls = state.recovery.map(r=>r.url);
+  const collected=new Map();
+  for (const target of state.targets) {
+    for(const r of target.linksFound.slice(0,4)) collected.set(r.url,r);
+    delete target.linksFound;
+  }
+  state.recovery=[...collected.values()];
+  usage.recovered_urls = raw.filter(r=>collected.has(r.url)).map(r=>r.url);
+  state.sourced=!!io.seedSearch;
   state.seen = [...seen];
   state.phase = 1;
 }
@@ -270,7 +294,7 @@ async function research(db,run,io,state,usage,reserve) {
     throw Error('Marka listesi doğrulanamadı');
   const {target_country:country,targets} = state;
   const [feeds,official,checks] = await Promise.all([
-    Promise.allSettled(io.feeds(country)),
+    Promise.allSettled(state.sourced?[]:io.feeds(country)),
     Promise.allSettled(targets.map(t=>officialRows(io,t,country))),
     Promise.allSettled(targets.map(t=>auditBrand(t,io)))
   ]);
@@ -278,6 +302,7 @@ async function research(db,run,io,state,usage,reserve) {
   const audits = new Map();
   usage.audits = [];
   usage.siteOnly = 0;
+  if (usage.discovery) usage.discovery.adReviews=0;
   for (const [i,target] of targets.entries()) {
     const audit = checks[i].value;
     if (!audit) {
@@ -308,8 +333,13 @@ async function research(db,run,io,state,usage,reserve) {
     const ordered = priority(ranked[0])>=2 ?
       [...ranked.filter((_,i)=>i%2===0),...ranked.filter((_,i)=>i%2===1)] : ranked;
     const strategy = queries(country,ordered);
-    tasks.push(['news',()=>io.search(strategy.news,'news')],
-      ['direct',()=>io.search(strategy.direct,'direct')],['linkedin',()=>io.linkedin(strategy.linkedin)]);
+    if (state.sourced) {
+      tasks.push(['direct',()=>io.detail([strategy.news,strategy.direct])]);
+    } else {
+      // Runs started before the discovery upgrade retain their original reservations.
+      tasks.push(['news',()=>io.search(strategy.news,'news')],
+        ['direct',()=>io.search(strategy.direct,'direct')],['linkedin',()=>io.linkedin(strategy.linkedin)]);
+    }
   }
   const pending = [];
   for (const [name, fetchRows] of tasks) {
@@ -329,7 +359,12 @@ async function research(db,run,io,state,usage,reserve) {
     const {links,store,...brand} = target;
     const audit = audits.get(target.domain);
     if (!events.length) {
-      if (liveEvidence(audit,target.domain)) {
+      if (audit?.issues.length && target.origin?.ad) {
+        const ad=target.origin.ad;
+        state.items.push({...brand,audit,row:{source_type:'ad_library',title:ad.fact,content:'',
+          published_date:ad.date,url:ad.url}});
+        usage.discovery.adReviews++;
+      } else if (liveEvidence(audit,target.domain)) {
         // No synthetic article, date or feed entry. The campaign and technical
         // observations are checked independently before any contact lookup.
         const row = {source_type:'site_audit',url:audit.campaign.url,published_date:null,
@@ -352,9 +387,10 @@ async function research(db,run,io,state,usage,reserve) {
   const rows = [...matched];
   usage.researched = targets.length;
   usage.matched = state.items.length;
-  usage.reviewed_urls = state.items.filter(t=>t.row.source_type!=='site_audit').flatMap(item=>[item.row.url,...(item.related?[item.related.url]:[])]);
+  usage.reviewed_urls = state.items.filter(t=>!['site_audit','ad_library'].includes(t.row.source_type)).flatMap(item=>[item.row.url,...(item.related?[item.related.url]:[])]);
   usage.retry_urls = [];
   delete state.targets;
+  delete state.sourced;
   delete state.recovery;
   delete state.seen;
   usage.coverage = coverage(rows);
@@ -370,7 +406,7 @@ async function research(db,run,io,state,usage,reserve) {
       body: rows.map((r) => ({ ...r, run_id: run.id })),
     });
   await Promise.all(state.items.map(async item=>{
-    if (item.row.source_type==='site_audit') return;
+    if (['site_audit','ad_library'].includes(item.row.source_type)) return;
     const body = trim(plain(await io.page(item.row.url,3200).catch(()=>'')),3200);
     item.row = {...item.row,content:trim(item.row.content+' '+body,3000)};
   }));
@@ -470,7 +506,8 @@ async function review(io, state, usage, reserve) {
   usage.retry_urls ||= [];
   function evaluate(item, verdict, retry = false) {
     const score = classify(verdict?.points)?.score;
-    const stage = retry ? 'Ek kontrol' : item.row.source_type==='site_audit' ? 'Site değerlendirmesi' : 'Değerlendirme';
+    const stage = retry ? 'Ek kontrol' : item.row.source_type==='site_audit' ? 'Site değerlendirmesi' :
+      item.row.source_type==='ad_library' ? 'Reklam ve site değerlendirmesi' : 'Değerlendirme';
     const accepted = qualify(verdict, item, country, (reason, recoverable) => {
       record(usage, item, stage, reason, score);
       if (recoverable) {
@@ -602,6 +639,7 @@ async function publish(db, run, io, state, usage) {
           date: c.date,
           observedAt: c.observedAt,
           siteFindings: c.siteFindings,
+          discovery:c.discovery,
           required: c.required,
         }),
       },

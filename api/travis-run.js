@@ -308,7 +308,7 @@ export function brandPage(html,url,domain) {
   const date = meta || (dates.length===1 ? dates[0] : '');
   return {url:url.href,links:[...links],date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
 }
-async function pageText(raw, max = 5600, domain, audit = false) {
+async function pageText(raw, max = 5600, domain, audit = false, directory = false) {
   let url = await publicUrl(raw);
   let response;
   for (let hop = 0; hop < 3; hop++) {
@@ -327,7 +327,7 @@ async function pageText(raw, max = 5600, domain, audit = false) {
   const reader = response.body?.getReader();
   if (!reader) return '';
   const chunks = [];
-  let left = 600000;
+  let left = audit && url.pathname==='/' ? 1500000 : 600000;
   try {
     while (left>0) {
       const {done,value} = await reader.read();
@@ -337,6 +337,7 @@ async function pageText(raw, max = 5600, domain, audit = false) {
     }
   } finally { await reader.cancel().catch(()=>{}); }
   const html = Buffer.concat(chunks).toString('utf8');
+  if (directory) return html;
   const article = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/i)?.[0] ||
     html.match(/<main\b[^>]*>[\s\S]*?<\/main>/i)?.[0] || html;
   const published = html.match(/<meta\b[^>]*\b(?:property|name)=["'](?:article:published_time|datePublished|pubdate)["'][^>]*\bcontent=["']([^"']+)/i)?.[1] || '';
@@ -381,14 +382,14 @@ export async function claude(system, payload, maxTokens, usage, schema) {
     throw new Error('Claude yanıtı tamamlanmadı: ' + body.stop_reason);
   return parseJson(body.content.filter(x => x.type === 'text').map(x => x.text).join(''));
 }
-async function tavily(query, usage, index, days = 21) {
+async function tavily(query, usage, index, days = 21, basic = false) {
   const response = await fetch('https://api.tavily.com/search', {
     method: 'POST', signal: AbortSignal.timeout(20000),
     headers: { Authorization: 'Bearer ' + process.env.TAVILY_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: clamp(query, 200), search_depth: 'advanced', max_results: 10,
+    body: JSON.stringify({ query: clamp(query, 200), search_depth: basic?'basic':'advanced', max_results: basic?15:10,
       topic: index < 2 || index % 5 === 0 ? 'general' : 'news',
-      start_date: new Date(Date.now() - days * 86400000).toISOString().slice(0, 10),
-      filter_by_published_date: true, include_published_date: true,
+      ...(days?{start_date:new Date(Date.now()-days*86400000).toISOString().slice(0,10),filter_by_published_date:true}:{}),
+      include_published_date: true,
       include_answer: false, include_raw_content: false })
   });
   if (!response.ok) throw new Error('Tavily araması başarısız: ' + await tavilyFailure(response));
@@ -475,7 +476,24 @@ export async function startStagedRun(query, jwt, userId, spaceId, countryCode, n
   return { run };
 }
 
+// One reservation, two single-credit basic searches. Never retry on failure.
+export async function travisSearchPair(queries,discovery=false) {
+  if (!Array.isArray(queries) || queries.length!==2 || queries.some(q=>typeof q!=='string'||!q.trim()))
+    throw Error('İki arama gerekli');
+  const answers=await Promise.allSettled(queries.map(async(q,i)=>{
+    const rows=await tavily(q,{tavily_credits:0},!discovery && i===0?2:0,discovery && i===1?0:30,true);
+    return rows.map(r=>({...r,published_date:r.search_date,source_type:i===0?'tavily':'direct'}));
+  }));
+  if (answers.every(r=>r.status==='rejected')) throw Error('Arama yapılamadı');
+  return answers.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+}
 const adapters = {
+  directory:async(country,focus,turn)=>{
+    const {publicSources}=await import('../travis/directories.mjs');
+    return publicSources(country,focus,url=>pageText(url,0,new URL(url).hostname,false,true),turn);
+  },
+  seedSearch:queries=>travisSearchPair(queries,true),
+  detail:queries=>travisSearchPair(queries),
   page: pageText,
   inspect: (url,domain,audit)=>pageText(url,4200,domain,audit),
   feeds: country => countries[country]({}).feeds(),

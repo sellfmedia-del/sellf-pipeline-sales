@@ -5,6 +5,9 @@ import { siteSnapshot } from './site-audit.mjs';
 
 // Vercel's shared preview build deliberately omits Travis. Serve a self-contained
 // fixture only on this API's preview deployment, with no database or provider.
+export function sampleDirectory(buyers) {
+  return {entries:buyers.map(({company,domain})=>({company,domain,kind:'Shopify',url:'https://stores.example/'+domain}))};
+}
 export async function simulate(country, modify = (_io, _tables) => {}) {
   const run = {
     id: 'demo',
@@ -56,6 +59,7 @@ export async function simulate(country, modify = (_io, _tables) => {}) {
     content: company + ' is launching a new retail channel with 40 stores.',
   }));
   const io = {
+    directory:async()=>sampleDirectory(brands.map(company=>({company,domain:company.toLowerCase()+'.example'}))),
     rate: async () => 70,
     feeds: () => [],
     search: async (q) => rows.filter((_,i)=>q.includes(brands[i])),
@@ -115,9 +119,20 @@ export async function simulate(country, modify = (_io, _tables) => {}) {
 
 // Exercise the site-only path in Vercel preview with local HTML, no paid provider.
 export function sampleAudit(io) {
-  const {page,search,judge} = io;
+  const {page,search,judge,directory} = io;
+  io.directory=async()=>{
+    const data=await directory();
+    const brand=data.entries[1];
+    brand.kind='Meta (örnek)';
+    brand.url='https://ads.example/sample';
+    brand.ad={company:brand.company,domain:brand.domain,url:brand.url,platform:'Meta',
+      date:new Date().toISOString().slice(0,10),fact:'TeraSlate Meta Ads: 12 Active Ads'};
+    return data;
+  };
+  io.seedSearch=async()=>[];
+  io.detail=async queries=>(await Promise.all(queries.map(q=>io.search(q)))).flat();
   io.inspect = async (url,domain,audit)=>{
-    const text=await page(url);
+    const text=await page(url)+(domain==='lumavale.example'?' with 60 employees':'');
     if (!audit || !url.endsWith('/')) return {text};
     const html='<html><head><title>'+text+'</title></head><body>Shop now '+
       (domain==='lumavale.example'?'Save 15% on your first order. Visit our network with 40 stores. '+
@@ -131,7 +146,7 @@ export function sampleAudit(io) {
     return data.map(({index,company,campaign})=>{
       const sample=samples.find(s=>s.fact.startsWith(company+' '));
       if (!campaign) return {...sample,index};
-      return {...sample,index,fact:'Save 15% on your first order',
+      return {...sample,index,scale:'with 60 employees',capacity:'60 çalışan. Bütçe bilinmiyor.',fact:'Save 15% on your first order',
         signal:'İlk sipariş kampanyası sırasında ödeme adımı için kesinti uyarısı var.',
         need:'Kampanyadan gelen ziyaretçilerin sipariş akışı kontrol edilmeli.',
         why:'Dönüşüm optimizasyonu ve ödeme akışı kontrolü',
