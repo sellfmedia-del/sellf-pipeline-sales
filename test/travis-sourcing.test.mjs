@@ -5,6 +5,7 @@ import { bindPicks, employeeBand } from '../travis/sourcing.mjs';
 import { simulate, sampleAudit, sampleDirectory } from '../travis/preview.mjs';
 import { travisSearchPair } from '../api/travis-run.js';
 import { siteSnapshot } from '../travis/site-audit.mjs';
+import { verifyBrand } from '../travis/brands.mjs';
 
 const date=new Date().toISOString().slice(0,10);
 const company='LumaVale', domain='lumavale.example', url='https://adpackery.com/brands/lumavale';
@@ -13,6 +14,20 @@ const profile=(day=date,name=title)=>'<script type="application/ld+json">'+JSON.
   url,name,dateModified:day,about:{'@type':'Organization',name:company,url:'https://'+domain}
 })+'</script>';
 const entry=advertiser(profile(),url);
+
+test('a blog teaser cannot hide the named store’s sales action and first-party product links',async()=>{
+  const url='https://'+domain+'/';
+  const check=async(name,button,link)=>{
+    const store=siteSnapshot('<button>'+button+'</button><a href="'+link+'">View</a>',url,domain);
+    const io={inspect:async u=>u===url?{store,text:name+' skincare | Tips for winter'}:{}};
+    return verifyBrand({company,domain},io,'US',/American company/);
+  };
+  const path='/products/cleanser';
+  assert.equal((await check(company,'Shop now',path)).domain,domain);
+  assert.ok((await check('Another brand','Shop now',path)).reason);
+  assert.ok((await check(company,'Read more',path)).reason);
+  assert.ok((await check(company,'Shop now','https://another.example'+path)).reason);
+});
 
 test('directory ads need a recent dated profile, a positive count and a bound brand domain',async()=>{
   assert.equal(entry.domain,domain);

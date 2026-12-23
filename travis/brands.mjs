@@ -59,7 +59,10 @@ export async function verifyBrand(item, io, country, market) {
   const {company, domain} = item, base = 'https://'+domain;
   const home = await inspect(io,base+'/',domain,true);
   const pages = [home];
-  const eligible = p => names(p.text, company) && commerce.test(p.text) &&
+  // A homepage's first article may be a blog teaser. The same page's sales
+  // action and first-party product links together also establish commerce.
+  const eligible = p => names(p.text, company) &&
+    (commerce.test(p.text) || (p.store?.sales && p.store?.links?.product?.length)) &&
     (key(domain.split('.')[0]).includes(key(company)) || names(p.text.slice(0,240),company) ||
       words(p.text).split(words(company)).length>2);
   if (!eligible(home) || !market.test(home.text)) {
