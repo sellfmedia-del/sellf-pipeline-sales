@@ -279,10 +279,40 @@ async function publicUrl(value) {
   if (!addresses.length || addresses.some(a => privateIp(a.address))) throw new Error('Özel IP');
   return url;
 }
-async function pageText(raw, max = 5600) {
+// Only navigate public HTTPS links on the target domain. Repeat the
+// existing DNS checks on each request and redirect.
+function sameBrand(url,domain) {
+  return url.protocol==='https:' && !url.port && !url.username && !url.password &&
+    (url.hostname===domain || url.hostname.endsWith('.'+domain));
+}
+export function brandPage(html,url,domain) {
+  if (!sameBrand(url,domain)) return {};
+  const links = new Set();
+  for (const match of html.matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']{1,350})["']/gi)) {
+    try {
+      const link = new URL(match[1],url);
+      if (!sameBrand(link,domain) || !/about|our-story|hakkimizda|biz-kimiz|career|jobs|kariyer|insan-kaynak|press|news|haber|basin|marketing|growth|seo|crm|commerce|pazarlama|ticaret/i.test(link.pathname)) continue;
+      link.hash='';
+      link.search='';
+      if (link.href!==url.href) links.add(link.href);
+      if (links.size>=32) break;
+    } catch { /* Ignore malformed anchors. */ }
+  }
+  const meta = html.match(/<meta\b(?=[^>]*\b(?:property|name)=["'](?:article:published_time|datePublished|pubdate)["'])[^>]*\bcontent=["']([^"']+)/i)?.[1];
+  const dates = [...html.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)]
+    .flatMap(m=>{
+      try { return [JSON.parse(m[1])].flat().flatMap(d=>d?.['@graph'] || d); }
+      catch { return []; }
+    }).filter(d=>['JobPosting','Article','NewsArticle','BlogPosting'].includes(d?.['@type']))
+    .map(d=>d.datePosted || d.datePublished);
+  const date = meta || (dates.length===1 ? dates[0] : '');
+  return {url:url.href,links:[...links],date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
+}
+async function pageText(raw, max = 5600, domain) {
   let url = await publicUrl(raw);
   let response;
   for (let hop = 0; hop < 3; hop++) {
+    if (domain && !sameBrand(url,domain)) return '';
     response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(9000),
       headers: { 'User-Agent': 'SellfTravis/1.0 (+research; contact: sellfmedia.com)' } });
     if (response.status < 300 || response.status >= 400) break;
@@ -293,15 +323,29 @@ async function pageText(raw, max = 5600) {
   if (!response.ok || response.status >= 300) return '';
   const type = response.headers.get('content-type') || '';
   if (!/text\/html|text\/plain|application\/xml|text\/xml|application\/rss\+xml/i.test(type)) return '';
-  if (Number(response.headers.get('content-length') || 0) > 600000) return '';
-  const html = (await response.text()).slice(0, 600000);
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks = [];
+  let left = 600000;
+  try {
+    while (left>0) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      chunks.push(value.subarray(0,left));
+      left-=value.length;
+    }
+  } finally { await reader.cancel().catch(()=>{}); }
+  const html = Buffer.concat(chunks).toString('utf8');
   const article = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/i)?.[0] ||
     html.match(/<main\b[^>]*>[\s\S]*?<\/main>/i)?.[0] || html;
   const published = html.match(/<meta\b[^>]*\b(?:property|name)=["'](?:article:published_time|datePublished|pubdate)["'][^>]*\bcontent=["']([^"']+)/i)?.[1] || '';
-  return `${published ? `Published: ${published} ` : ''}${article.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+  const text = `${published ? `Published: ${published} ` : ''}${article.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&(?:nbsp|amp|quot|lt|gt);/g, ' ')
     .replace(/\s+/g, ' ').trim()}`.slice(0, max);
+  if (!domain) return text;
+  const title = html.match(/<title\b[^>]*>([^<]{1,220})<\/title>/i)?.[1] || '';
+  return {...brandPage(html,url,domain),text:(title+' '+text).trim().slice(0,max)};
 }
 async function sb(path, jwt, options = {}) {
   const table = path.split('?')[0];
@@ -431,6 +475,7 @@ export async function startStagedRun(query, jwt, userId, spaceId, countryCode, n
 
 const adapters = {
   page: pageText,
+  inspect: (url,domain)=>pageText(url,4200,domain),
   feeds: country => countries[country]({}).feeds(),
   search: async (query, kind) => (await tavily(query, {tavily_credits:0}, kind==='news'?2:0, 30))
     .map(r=>({...r,published_date:r.search_date,source_type:kind==='news'?'tavily':'direct'}))

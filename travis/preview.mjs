@@ -56,10 +56,10 @@ export async function simulate(country, modify = (_io, _tables) => {}) {
   }));
   const io = {
     rate: async () => 70,
-    feeds: () => [Promise.resolve(rows)],
-    search: async () => [],
+    feeds: () => [],
+    search: async (q) => rows.filter((_,i)=>q.includes(brands[i])),
     linkedin: async () => [],
-    page: async (url) => brands.find((b) => url.toLowerCase().includes(b.toLowerCase())) + ' ' + geography,
+    page: async (url) => brands.find((b) => url.toLowerCase().includes(b.toLowerCase())) + ' shop products ' + geography,
     screen: async () =>
       brands.map((company, index) => ({ index, company, domain: company.toLowerCase() + '.example' })),
     judge: async () =>

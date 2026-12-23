@@ -343,7 +343,7 @@ $('travis-run').onclick = async () => {
   state($('travis-country').selectedOptions[0].textContent + ' için araştırma başlıyor…');
   try {
     $('run-detail').hidden=true;
-    $('run-result').textContent='Kaynaklar taranıyor…';
+    $('run-result').textContent='Hedef markalar belirleniyor…';
     $('budget').textContent='Araştırma sınırı 10 TL';
     if (demo) {
       const data=await (await fetch('/api/travis-run?sample='+country)).json();
@@ -361,7 +361,7 @@ $('travis-run').onclick = async () => {
       if (!response.ok) throw Error(data.error||'Araştırma tamamlanamadı');
       return data;
     };
-    const steps=['Kaynak taraması','Ön eleme ve marka doğrulama','Fırsat puanlama','Karar alıcı doğrulama'];
+    const steps=['Hedef marka seçimi ve doğrulama','Marka bazlı ihtiyaç araştırması','Fırsat puanlama','Karar alıcı doğrulama'];
     let result=await call({action:'start'});
     while (!result.completed) {
       state(steps[result.phase]+' · '+(result.phase+1)+'/4');
@@ -389,7 +389,7 @@ const money=kurus=>(kurus/100).toFixed(2).replace('.',',')+' TL';
 function showReport(r) {
   state(demo?'Örnek sonuç · Harcama yok':'Araştırma tamamlandı');
   $('budget').textContent='Ayrılan '+money(r.kurus)+' / 10 TL';
-  $('run-result').textContent=r.source_count+' kaynak · '+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
+  $('run-result').textContent=r.source_count+(Number.isInteger(r.researched)?' eşleşen kaynak · ':' kaynak · ')+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
@@ -397,7 +397,10 @@ function showReport(r) {
   line(Object.entries(r.reserved).map(([k,v])=>labels[k]+' '+money(v)).join(' · '));
   if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
   for (const [source,n] of Object.entries(r.yield_by_source)) line(source+' · '+n+' kart');
-  if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
+  if (Number.isInteger(r.researched)) {
+    line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
+    line(r.signals+' güncel gelişme · '+r.matched+' marka değerlendirmeye geçti');
+  } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
   if (r.coverage) {
     const c=r.coverage;
     line('Ajans arayışı '+c.agency+' · İş ilanı '+c.jobs+' · Yönetici '+c.leadership+' · Yatırım '+c.funding+' · Büyüme '+c.expansion);

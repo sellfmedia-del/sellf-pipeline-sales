@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selectSources, shortlist, linkSignals, qualify } from '../travis/quality.mjs';
 import { signals, excludedBuyer, coverage } from '../travis/signals.mjs';
-import { contacts, plan } from '../travis/providers.mjs';
+import { discovery, queries } from '../travis/brands.mjs';
+import { contacts } from '../travis/providers.mjs';
 import { simulate } from '../travis/preview.mjs';
 import { enrichApproved, mergeContacts } from '../travis/card-contacts.mjs';
 import { ledger } from '../travis/budget.mjs';
@@ -34,8 +35,10 @@ test('exclude non-buyers before screening, including the two US public and trade
 
 test('sector rotation retains parallel jobs, commercial and LinkedIn intent searches in every region',async()=>{
   for(const country of ['TR','UK','US']){
-    const p=plan(country), next=plan(country,{}, {},p.focus);
-    assert.notEqual(p.direct,next.direct);
+    const first=discovery(country,'',[],[]), next=discovery(country,'',[{usage:{focus:first.focus}}],[]);
+    assert.notEqual(first.focus,next.focus);
+    const p=queries(country,[{company:'Acorn Lane'}]);
+    assert.ok([p.direct,p.news,...p.linkedin].every(q=>q.includes('"Acorn Lane"')));
     assert.ok([p.direct,p.news].every(x=>x.length<=200));
     assert.match(p.direct,/CRM/); assert.match(p.direct,/SEO/);
     assert.match(p.news,/funding|yatırım/);
@@ -54,14 +57,13 @@ test('sector rotation retains parallel jobs, commercial and LinkedIn intent sear
     });
     assert.deepEqual(starts,['news','direct','linkedin']);
     assert.deepEqual(result.warnings,[]);
-    assert.equal(result.kurus,907);
+    assert.equal(result.kurus,487); assert.equal(result.reserved.claude,undefined);
   }
 });
 test('a single overrepresented sector cannot crowd out jobs and marketing signals',async()=>{
   const items=Array.from({length:50},(_,i)=>row('Exclusive new retail launch in Dallas by company '+i,'source'+i));
   const {result}=await simulate('US',io=>{
     io.feeds=()=>[Promise.resolve(items)];
-    io.screen=async()=>[];
   });
   assert.ok(result.reserved.direct&&result.reserved.linkedin);
   const classes=coverage(['Ekibimize e-ticaret yöneticisi arıyoruz','New marketing director joins Acorn Lane',

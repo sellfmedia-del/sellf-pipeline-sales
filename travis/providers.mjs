@@ -18,40 +18,6 @@ function parse(text, field) {
   return data[field];
 }
 
-const geo = { TR: 'Türkiye', UK: 'United Kingdom', US: 'US headquartered American' };
-export function plan(country, history = {}, counts = {}, previous = '') {
-  const tr = country === 'TR';
-  const market = geo[country];
-  // Avoid repeating an identical paid query on consecutive runs.
-  const sectors = tr ? ['perakende', 'tüketici markası', 'üretici marka'] :
-    ['retail', 'consumer goods', 'DTC'];
-  const slot = (sectors.indexOf(previous) + 1) % sectors.length;
-  const focus = sectors[slot];
-  const target = market + ' ' + focus;
-  const negative = tr ? '-belediye -bakanlık -kamu' : '-government -police -council -nonprofit';
-  const news = tr
-    ? 'marka yeni yatırım aldı OR ihracata başladı OR yeni pazara açıldı OR ürün lansmanı'
-    : 'brands "funding" OR "new distribution" OR "launches" OR "enters new market"';
-  const hiring = tr
-    ? 'marka kariyer "e-ticaret" OR "growth" OR "performans pazarlama" OR "SEO" OR "CRM" iş ilanı'
-    : 'brand careers hiring "performance marketing" OR "head of growth" OR "ecommerce" OR "SEO" OR "CRM"';
-  const posts = tr ? [
-    'markamız için dijital ajans arıyoruz',
-    'yeni pazarlama direktörü atandı',
-    'markamız yeni satış kanalı ihracat'
-  ] : [
-    'brand looking for a marketing agency',
-    'brand appoints new CMO',
-    'brand launches new retail channel'
-  ];
-  const groups = ['agency','leadership','expansion'];
-  const linkedin = groups.map((tag,i) => ({ tag, q:target+' '+posts[i] }))
-    .sort((a,b) => (counts[a.tag] || 0) - (counts[b.tag] || 0)).map(x=>x.q);
-  const prior = sectors.includes(history.best) && previous !== history.best ? history.best : focus;
-  return { news: [market, prior, news, negative].join(' '), direct: [target, hiring, negative].join(' '),
-    linkedin, focus:prior };
-}
-
 export async function linkedin(queries) {
   const rows = await post(
     'https://api.apify.com/v2/acts/harvestapi~linkedin-post-search/run-sync-get-dataset-items?maxTotalChargeUsd=0.02&timeout=55',

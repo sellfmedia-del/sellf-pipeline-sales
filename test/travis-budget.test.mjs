@@ -121,24 +121,17 @@ test('watch strong leads with too few contacts instead of weakening criteria', a
   assert.equal(result.total_added, 0);
   assert.equal(result.watch.length, 3);
 });
-test('if enough free sources are present, skip all optional providers', async () => {
+test('independent free events for every target skip all optional providers', async () => {
   const { result } = await simulate('TR', (io) => {
-    io.feeds = () =>
-      [0, 1].map((n) =>
-        Promise.resolve(
-          Array.from({ length: 25 }, (_, i) => ({
-            title: ['Confirmed retail launch in Istanbul', 'Company hiring SEO director', 'Brand appoints new CMO',
-              'Brand seeks advertising agency', 'Brand raises $20 million in funding'][i%5] + ' in the Istanbul market ' + n + '-' + i,
-            url: 'https://x' + n + '.example/' + i,
-            published_date: new Date().toISOString(),
-            source_type: 'rss',
-          })),
-        ),
-      );
-    io.screen = async () => [];
+    io.feeds = () => ['LumaVale','TeraSlate','NoraBrook'].map(company=>Promise.resolve([
+      {title:company+' seeks a digital agency in Istanbul for a campaign',url:'https://one.example/'+company},
+      {title:company+' opens a new store in Istanbul this week',url:'https://two.example/'+company}
+    ].map(row=>({...row,content:row.title,published_date:new Date().toISOString(),source_type:'rss'}))));
+    io.judge = async ()=>[0,1,2].map(index=>({index,country:'TR',match:false,risk:'Weak need'}));
   });
-  assert.deepEqual(result.reserved, { gemini: 123 });
-  assert.equal(result.kurus, 123);
+  assert.deepEqual(result.reserved, { gemini: 123, claude: 420 });
+  assert.equal(result.matched,3);
+  assert.equal(result.kurus, 543);
 });
 test('only the winner of a database compare-and-set can dispatch and failed calls remain reserved', async () => {
   const run = {

@@ -24,14 +24,18 @@ test('publisher names, roundups and repeat headlines do not suppress targeted se
     io.search = async (_, kind) => { calls.push(kind); return kind === 'direct' ? [launch] : []; };
     io.linkedin = async () => { calls.push('linkedin'); return []; };
     io.screen = async prompt => {
-      const rows = JSON.parse(prompt.split('\n').at(-1));
-      calls.push(rows[0].title);
-      return [];
+      assert.ok(!prompt.includes(launch.title));
+      calls.push('brand');
+      return [{company:'Northshore',domain:'northshore.example'}];
     };
+    io.page = async ()=>'Northshore UK shop products';
+    io.judge = async ()=>[{index:0,country:'UK',match:false,risk:'Weak need'}];
   });
-  assert.deepEqual(calls, ['news', 'direct', 'linkedin', launch.title]);
+  assert.deepEqual(calls, ['brand','news', 'direct', 'linkedin']);
   assert.equal(result.signals, 1);
-  assert.deepEqual(result.unselected,[{title:launch.title,url:launch.url,scanned:true}]);
+  assert.equal(result.matched,1);
+  assert.equal(result.source_count,1);
+  assert.deepEqual(result.unselected,[]);
   assert.equal(result.matches, 0);
 });
 
@@ -51,8 +55,8 @@ test('UK retail signals survive entity decoding and aliases still deduplicate', 
 test('verify names past 300 characters, try official about page, diagnose unavailable sites', async () => {
   const { result } = await simulate('UK', io => {
     io.page = async url => {
-      if (url.includes('lumavale')) return 'Navigation '.repeat(110) + 'LumaVale UK headquartered';
-      if (url.includes('teraslate') && url.endsWith('/about')) return 'TeraSlate UK headquartered';
+      if (url.includes('lumavale')) return 'Navigation '.repeat(110) + 'LumaVale UK headquartered shop';
+      if (url.includes('teraslate') && url.endsWith('/about')) return 'TeraSlate UK headquartered shop';
       return '';
     };
   });
@@ -66,7 +70,7 @@ test('backup brand takes the place of a failed homepage before review', async ()
   const {result} = await simulate('UK', io => {
     io.feeds = () => [Promise.resolve(names.map((n,i)=>source(n+' opens a London store', i)))];
     io.screen = async () => names.map((company,index)=>({company,index,domain:company.toLowerCase()+'.example'}));
-    io.page = async url => names.slice(1).find(n => url.includes(n.toLowerCase())) || '';
+    io.page = async url => (names.slice(1).find(n => url.includes(n.toLowerCase())) || '') + ' UK retail';
     io.judge = async () => names.slice(1).map((_,index)=>({index,country:'UK',match:false,risk:'No commercial need'}));
   });
   assert.equal(result.verified,6);
@@ -84,7 +88,7 @@ test('once only, recover fresh events overlooked by an empty legacy UK run', asy
       strategy:{version,phase:0,target_country:'UK'},usage:{}};
     let saved=[];
     const db = async (path, opts) => {
-      if (opts?.method==='PATCH') return [{}];
+      if (opts?.method==='PATCH') { Object.assign(run,structuredClone(opts.body)); return [{}]; }
       if (opts?.method==='POST') {saved=opts.body; return [];}
       if (path.includes('limit=8')) {
         assert.match(path,/target_country=eq.UK/);
@@ -94,6 +98,12 @@ test('once only, recover fresh events overlooked by an empty legacy UK run', asy
       return [];
     };
     const io={rate:async()=>70,feeds:()=>[Promise.resolve([item])],search:async()=>[],linkedin:async()=>[]};
+    io.screen=async prompt=>{
+      assert.equal(prompt.includes('Newco'),!already);
+      return [{company:'Newco',domain:'newco.example'}];
+    };
+    io.page=async ()=>'Newco UK retail';
+    await advance(db,run,io);
     await advance(db,run,io);
     assert.deepEqual(saved.map(r=>r.url),already?[]:[item.url]);
   }

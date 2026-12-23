@@ -16,7 +16,7 @@ import {
   territory,
 } from './quality.mjs';
 import { coverage, signals, signalRank, excludedBuyer } from './signals.mjs';
-import { plan } from './providers.mjs';
+import { discovery, uniqueBrands, verifyBrand, officialRows, evidenceFor, queries } from './brands.mjs';
 
 const iso = () => new Date().toISOString();
 export const version = 'travis-10-v1';
@@ -144,7 +144,7 @@ export function judgePrompt(items, country, retry = false) {
     country +
     '","match":true,"points":[0,0,0,0,0],"confidence":"medium","fact":"","geography":"","scale":"","signal":"","need":"","why":"","timing":"","risk":"","role":"","approach":"","capacity":""}]}. ' +
     'Reject public bodies, chambers, nonprofits, agencies, service providers and intermediaries. Only commercial buyer brands. ' +
-    (retry ? '' : 'When other proves a distinct dated trigger for this exact buyer, add support with a 12-180 char exact quote including its name. Ignore ambiguous or duplicate events. A vacancy alone is not purchase intent. ') +
+    (retry ? '' : 'When other proves a distinct dated trigger for this exact buyer, add support with a 12-180 char exact quote including its name. Ignore ambiguous or duplicate events. A vacancy alone is not purchase intent. Check specific acquisition, conversion, SEO or retention goals and external partner needs. Verify the buyer owns the trigger. ') +
     'Return one verdict per index. For rejections give a specific reason in risk. All quotes must be exact contiguous spans of 12-180 chars including geographic context. ' +
     'Distinguish commercial triggers from proven buying intent. Never infer demand from expansion alone. ' +
     'Reject if homepage and news do not identify the same company/sector, country not proven, generic PR, old event or weak fit. ' +
@@ -177,6 +177,9 @@ export function report(state, usage) {
     warnings: state.warnings || [],
     decisions: usage.decisions || [],
     unselected: usage.unselected || [],
+    focus: usage.focus,
+    researched: usage.researched,
+    matched: usage.matched,
     signals: usage.signals,
     coverage: usage.coverage,
     corroborated: usage.corroborated || 0,
@@ -188,9 +191,8 @@ export function report(state, usage) {
 
 async function collect(db, run, io, state, usage, reserve) {
   const country = state.target_country;
-  const [{ history }, feeds, prior] = await Promise.all([
+  const [{ history, known }, prior] = await Promise.all([
     memory(db, country),
-    Promise.allSettled(io.feeds(country)),
     db(
       'travis_runs?select=id,usage&strategy->>target_country=eq.' +
         country +
@@ -198,8 +200,7 @@ async function collect(db, run, io, state, usage, reserve) {
     ),
   ]);
   const seen = new Set(prior.flatMap((r) => r.usage?.reviewed_urls || []).map(canonical));
-  const raw = feeds.flatMap((f) => (f.status === 'fulfilled' ? f.value : []));
-  if (feeds.some((f) => f.status === 'rejected')) state.warnings.push('Bazı RSS kaynakları alınamadı.');
+  const raw = [];
   // Revisit a missed event at most once. Older runs recorded every screened
   // URL as exhausted, even when no site or verdict could be verified.
   const last = prior[0];
@@ -209,24 +210,69 @@ async function collect(db, run, io, state, usage, reserve) {
       encodeURIComponent(last.id) + '&limit=150').catch(() => []);
     const eligible = new Set(last.usage.retry_urls ?? last.usage.reviewed_urls ?? []);
     const retry = selectSources(saved, new Set(),country).filter(r => eligible.has(r.url) && !retried.has(r.url) && potential(r)).slice(0, 16);
-    usage.recovered_urls = retry.map(r => r.url);
     for (const row of retry) seen.delete(row.url);
     raw.push(...retry);
   }
-  const free = selectSources(raw, seen, country);
-  const counts = coverage(free);
-  const strategy = plan(country, history, counts, last?.usage?.focus);
-  usage.focus = strategy.focus;
-  // Reserve serially under the run lock, then fetch in parallel. Extra
-  // signals reuse the existing two search slots and single actor cap.
+  const {focus,prompt} = discovery(country,history.best,prior,raw);
+  Object.assign(usage,{focus, decisions:[], qualified:0, researched:0, matched:0, signals:0});
+  if (!(await reserve('gemini'))) throw Error('Marka araştırma bütçesi yetersiz');
+  const recent = new Set(prior.flatMap(r=>r.usage?.brand_domains || []));
+  const pool = uniqueBrands(await io.screen(prompt),known,recent,(item,reason)=>record(usage,item,'Hedef kitle',reason));
+  usage.shortlisted = pool.length;
+  state.targets = [];
+  const market = territory[country] || /founded in|headquartered|American (brand|company)|US-based/i;
+  // Two bounded batches leave time for redirects, market evidence and the checkpoint.
+  let checkedCount = 0;
+  while (checkedCount<pool.length && state.targets.length<6) {
+    const batch = pool.slice(checkedCount,checkedCount+8);
+    checkedCount += batch.length;
+    const checked = await Promise.all(batch.map(item=>verifyBrand(item,io,country,market)));
+    checked.forEach((target,n)=>{
+      if (target.reason) record(usage,batch[n],'Site',target.reason);
+      else if (state.targets.length<6) state.targets.push(target);
+      else record(usage,batch[n],'Yedek','Bu turda altı markaya ulaşıldı');
+    });
+  }
+  for (const item of pool.slice(checkedCount)) record(usage,item,'Yedek','Bu turda altı markaya ulaşıldı');
+  usage.verified = state.targets.length;
+  usage.brand_domains = state.targets.map(t=>t.domain);
+  if (!usage.verified) {
+    state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
+    delete state.targets;
+    state.phase = 4;
+    return;
+  }
+  state.recovery = raw.filter(row=>state.targets.some(t=>evidenceFor(t,[row]).length));
+  usage.recovered_urls = state.recovery.map(r=>r.url);
+  state.seen = [...seen];
+  state.phase = 1;
+}
+
+async function research(db,run,io,state,usage,reserve) {
+  if (!usage.reserved.gemini || !state.targets.length || state.targets.length>6)
+    throw Error('Marka listesi doğrulanamadı');
+  const {target_country:country,targets} = state;
+  const [feeds,official] = await Promise.all([
+    Promise.allSettled(io.feeds(country)),
+    Promise.allSettled(targets.map(t=>officialRows(io,t,country)))
+  ]);
+  if (feeds.some(f=>f.status==='rejected')) state.warnings.push('Bazı RSS kaynakları alınamadı.');
+  const seen = new Set(state.seen);
+  // Filter the RSS pool separately so a full page of generic stories cannot evict a targeted hit.
+  const collectRows = sources => sources.flatMap(r=>r.status==='fulfilled' && Array.isArray(r.value)?r.value:[]);
+  const rss = selectSources(collectRows(feeds),seen,country);
+  const raw = [...state.recovery,...collectRows(official),...new Set(targets.flatMap(t=>evidenceFor(t,rss)))];
+  const free = selectSources(raw,seen,country);
+  const gaps = targets.filter(t=>{
+    const events = evidenceFor(t,free);
+    return !events.length || !linkSignals([{...t,row:events[0]}],events)[0].related;
+  });
   const tasks = [];
-  const n = opportunityCount(free);
-  if (n < 40 || !counts.funding || !counts.expansion)
-    tasks.push(['news', () => io.search(strategy.news, 'news')]);
-  if (n < 25 || counts.jobs < 3)
-    tasks.push(['direct', () => io.search(strategy.direct, 'direct')]);
-  if (n < 18 || !counts.agency || !counts.leadership)
-    tasks.push(['linkedin', () => io.linkedin(strategy.linkedin)]);
+  if (gaps.length) {
+    const strategy = queries(country,gaps);
+    tasks.push(['news',()=>io.search(strategy.news,'news')],
+      ['direct',()=>io.search(strategy.direct,'direct')],['linkedin',()=>io.linkedin(strategy.linkedin)]);
+  }
   const pending = [];
   for (const [name, fetchRows] of tasks) {
     if (await reserve(name)) pending.push([name,fetchRows]);
@@ -237,20 +283,46 @@ async function collect(db, run, io, state, usage, reserve) {
     if (result.status === 'fulfilled' && Array.isArray(result.value)) raw.push(...result.value);
     else state.warnings.push(pending[i][0] + ' kaynağı kullanılamadı.');
   });
-  const rows = selectSources(raw, seen, country);
+  const selected = selectSources(raw,seen,country);
+  const matched = new Set();
+  state.items = [];
+  for (const target of targets) {
+    const events = evidenceFor(target,selected);
+    if (!events.length) {
+      record(usage,target,'Araştırma','Son 30 günde markayla eşleşen doğrulanabilir gelişme bulunamadı');
+      continue;
+    }
+    for (const event of events) matched.add(event);
+    const {links,...brand} = target;
+    const item = { ...brand, row:events[0] };
+    linkSignals([item],events.filter(r=>r.url!==brand.siteUrl));
+    state.items.push(item);
+  }
+  const rows = [...matched];
+  usage.researched = targets.length;
+  usage.matched = state.items.length;
+  usage.reviewed_urls = state.items.flatMap(item=>[item.row.url,...(item.related?[item.related.url]:[])]);
+  usage.retry_urls = [];
+  delete state.targets;
+  delete state.recovery;
+  delete state.seen;
   usage.coverage = coverage(rows);
   usage.signals = opportunityCount(rows);
   usage.source_count = rows.length;
   usage.sources = {};
   for (const row of rows) usage.sources[row.source_type] = (usage.sources[row.source_type] || 0) + 1;
-  if (!rows.length && !raw.length && state.warnings.length) throw Error('Kaynaklar alınamadı');
+
   if (rows.length)
     await db('travis_run_sources?on_conflict=run_id,url', {
       method: 'POST',
       prefer: 'resolution=ignore-duplicates,return=minimal',
       body: rows.map((r) => ({ ...r, run_id: run.id })),
     });
-  state.phase = rows.length ? 1 : 4;
+  await Promise.all(state.items.map(async item=>{
+    const body = trim(plain(await io.page(item.row.url,3200).catch(()=>'')),3200);
+    item.row = {...item.row,content:trim(item.row.content+' '+body,3000)};
+  }));
+  state.phase = state.items.length ? 2 : 4;
 }
 
 async function screenSources(db, run, io, state, usage, reserve) {
@@ -306,7 +378,7 @@ async function screenSources(db, run, io, state, usage, reserve) {
 }
 
 function record(usage, item, stage, reason, score) {
-  usage.decisions.push({ company: item.company, url: item.row.url, stage, reason, score });
+  usage.decisions.push({ company: item.company, url: item.row?.url || item.siteUrl, stage, reason, score });
 }
 
 async function verifySite(item, io, country) {
@@ -388,6 +460,11 @@ async function review(io, state, usage, reserve) {
     .map((c) => ({ company: c.company, score: c.score, reason: c.risk, url: c.proof[0].url }));
   state.candidates = qualified.filter((c) => c.required);
   usage.qualified = state.candidates.length;
+  // A missing verdict can be retried once on the next run. A substantive rejection stays excluded.
+  if (!usage.qualified && usage.brand_domains && usage.retry_urls.length) {
+    const retry = state.items.filter(t=>usage.retry_urls.includes(t.row.url));
+    usage.brand_domains = usage.brand_domains.filter(d=>!retry.some(t=>t.domain===d));
+  }
   delete state.items;
   state.phase = state.candidates.length ? 3 : 4;
 }
@@ -540,7 +617,8 @@ export async function advance(db, run, io) {
       return true;
     };
     if (phase === 0) await collect(db, run, io, state, usage, reserve);
-    if (phase === 1) await screenSources(db, run, io, state, usage, reserve);
+    // Resume runs that already paid for the previous version's discovery phase.
+    if (phase === 1) await (state.targets ? research : screenSources)(db, run, io, state, usage, reserve);
     if (phase === 2) await review(io, state, usage, reserve);
     if (phase === 3) await publish(db, run, io, state, usage);
     const next = { ...state };
@@ -552,8 +630,8 @@ export async function advance(db, run, io) {
     return report(state, usage);
   } catch (e) {
     const reason = [
-      'Kaynak veya kur kontrolü',
-      'Gemini ön elemesi',
+      'Marka veya kur kontrolü',
+      'Marka bazlı araştırma',
       'Claude değerlendirmesi',
       'Kontak ve kart kaydı',
     ][phase];
