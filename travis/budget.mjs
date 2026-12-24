@@ -1,7 +1,10 @@
+import { rateQuote } from './rates.mjs';
+export { bufferedRate, rateQuote } from './rates.mjs';
+
 // Per-run incremental spend. The Apollo subscription is metered separately.
 // Integer micro-USD. Round each reservation UP to whole kuruş before dispatch.
 // Gemini 3.5 Flash-Lite: 40k/2.2k @ $0.30/$2.50 per M; Sonnet 5:
-// 12k/3.6k @ $2/$10 per M. No tool calls, automatic retries or caching.
+// 12k/3.6k @ $2/$10 per M. No tool calls, automatic paid retries or model caching.
 export const LIMIT = 1000;
 export const prices = Object.freeze({
   news: 16000,
@@ -11,25 +14,9 @@ export const prices = Object.freeze({
   claude: 60000,
   recheck: 13000, // Same Sonnet, at most 2500 input and 800 output tokens.
 });
-const day = 86400000;
-export function bufferedRate(xml, now = Date.now()) {
-  const date = xml.match(/Tarih="(\d{2})\.(\d{2})\.(\d{4})"/);
-  const usd = xml.match(/<Currency\b[^>]*CurrencyCode="USD"[^>]*>([\s\S]*?)<\/Currency>/)?.[1];
-  const rate = Number(usd?.match(/<ForexSelling>([\d.]+)<\/ForexSelling>/)?.[1]);
-  if (!date || !Number.isFinite(rate) || rate <= 0) throw Error('Kur doğrulanamadı');
-  const age = now - Date.UTC(+date[3], +date[2] - 1, +date[1]);
-  if (age < -day || age > 5 * day) throw Error('Kur güncel değil');
-  // Allow for tax, settlement spread and intra-day changes.
-  return Math.max(70, Math.ceil(rate * 1.35));
-}
 
 export async function rateToday() {
-  const response = await fetch('https://www.tcmb.gov.tr/kurlar/today.xml', {
-    redirect: 'error',
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw Error('TCMB kuru alınamadı');
-  return bufferedRate(await response.text());
+  return (await rateQuote()).rate;
 }
 
 export function ledger(rate, reserved = {}) {

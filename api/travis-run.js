@@ -525,11 +525,11 @@ export default async function handler(req,res) {
   if (!member.length) return res.status(403).json({ error: 'Travis erişimi yok' });
   const space = await sb('travis_spaces?select=id&id=eq.' + encodeURIComponent(req.body?.space_id || '') + '&limit=1', jwt);
   if (!space.length) return res.status(400).json({ error: 'Space bulunamadı' });
-  const [{ advance, report, version }, { rateToday }, providers] = await Promise.all([
+  const [{ advance, report, version }, { rateQuote }, providers] = await Promise.all([
     import('../travis/engine.mjs'), import('../travis/budget.mjs'), import('../travis/providers.mjs')
   ]);
   const { screen, judge, linkedin, contacts } = providers;
-  const io = { ...adapters, rate: rateToday, screen, judge, linkedin, contacts };
+  const io = { ...adapters, rate: rateQuote, screen, judge, linkedin, contacts };
   const db=(path,options={})=>sb(path,jwt,options);
   const { action,run_id,lead_id }=req.body;
   const validId=id=>typeof id==='string' && /^[0-9a-f-]{36}$/i.test(id);

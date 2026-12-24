@@ -754,7 +754,14 @@ export async function advance(db, run, io) {
     if (written.length !== 1) throw isBusy();
   };
   try {
-    const budget = ledger(phase === 0 ? await io.rate() : usage.rate, usage.reserved);
+    const fx = phase === 0 ? await io.rate() : usage.rate;
+    const budget = ledger(fx?.rate ?? fx, usage.reserved);
+    if (phase === 0 && fx?.source) {
+      usage.fx = {source:fx.source, date:fx.date, cached:!!fx.cached};
+      if (fx.cached || fx.source !== 'TCMB') state.warnings.push(
+        (fx.cached ? 'Son doğrulanmış kur kullanıldı' : 'Yedek kur kullanıldı') +
+        ' · ' + fx.source + ' · ' + fx.date + '.');
+    }
     Object.assign(usage, budget.snapshot());
     usage.matches ??= 0;
     if (
@@ -790,8 +797,9 @@ export async function advance(db, run, io) {
       'Claude değerlendirmesi',
       'Kontak ve kart kaydı',
     ][phase];
-    const error =
-      reason + ' tamamlanamadı. Ayrılan üst sınır ' + ((usage.kurus || 0) / 100).toFixed(2) + ' TL.';
+    const error = phase === 0 && e.code === 'TRAVIS_RATE_UNAVAILABLE'
+      ? 'Güncel USD/TL kuru doğrulanamadı. Ücretli arama başlatılmadı. Ayrılan tutar 0,00 TL.'
+      : reason + ' tamamlanamadı. Ayrılan üst sınır ' + ((usage.kurus || 0) / 100).toFixed(2) + ' TL.';
     await save({ status: 'failed', completed_at: iso(), error_text: error }).catch(() => {});
     throw Object.assign(Error(error), { status: 502, cause: e });
   }

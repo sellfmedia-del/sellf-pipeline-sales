@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { advance, version } from './engine.mjs';
+import { createRateReader } from './rates.mjs';
 import { siteSnapshot } from './site-audit.mjs';
 
 // Vercel's shared preview build deliberately omits Travis. Serve a self-contained
@@ -189,7 +190,16 @@ export function sampleService(io) {
 export async function preview(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Önizlemede gerçek araştırma kapalı.' });
   if (['TR', 'UK', 'US'].includes(req.query?.sample))
-    return res.status(200).json(await simulate(req.query.sample,sampleService));
+    return res.status(200).json(await simulate(req.query.sample,io=>{
+      sampleService(io);
+      // Show a US fallback using synthetic XML only. No network, database or provider calls.
+      if (req.query.sample==='US') {
+        const date=new Date().toISOString().slice(0,10);
+        io.rate=createRateReader({request:async url=>url.includes('ecb.europa.eu') ?
+          new Response('<Cube time="'+date+'"><Cube currency="USD" rate="1.10"/><Cube currency="TRY" rate="55"/></Cube>') :
+          new Response('',{status:503})});
+      }
+    }));
   const [html, css, js] = await Promise.all([
     readFile(join(process.cwd(), 'travis.html'), 'utf8'),
     readFile(join(process.cwd(), 'travis.css'), 'utf8'),
