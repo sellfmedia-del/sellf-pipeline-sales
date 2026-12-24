@@ -406,7 +406,7 @@ function showReport(r) {
   state(demo?'Örnek sonuç · Harcama yok':'Araştırma tamamlandı');
   $('budget').textContent='Ayrılan '+money(r.kurus)+' / 10 TL';
   const inspected=(r.audits||[]).reduce((n,a)=>n+a.pages,0);
-  $('run-result').textContent=(inspected?inspected+' site sayfası · ':'')+r.source_count+(Number.isInteger(r.researched)?' tarihli kaynak · ':' kaynak · ')+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
+  $('run-result').textContent=(inspected?inspected+' site sayfası · ':'')+r.source_count+(r.signalTrail?' eşleşen tarihli kaynak · ':Number.isInteger(r.researched)?' tarihli kaynak · ':' kaynak · ')+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
@@ -416,7 +416,7 @@ function showReport(r) {
   for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source==='ad_library'?'Reklam ve site denetimi':source)+' · '+n+' kart');
   if (Number.isInteger(r.researched)) {
     line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
-    line(r.signals+' güncel gelişme · '+(r.discovery?.signalFirst && !r.discovery.sent ? 'Claude çağrılmadı' : Number.isInteger(r.discovery?.scored)?
+    line(r.signals+(r.signalTrail?' markayla doğrulanan gelişme · ':' güncel gelişme · ')+(r.discovery?.signalFirst && !r.discovery.sent ? 'Claude çağrılmadı' : Number.isInteger(r.discovery?.scored)?
       r.discovery.scored+' / '+(r.discovery.sent??r.researched)+' marka iki ayrı puan aldı':r.matched+' marka intent puanlamasına uygun'));
   } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
   if (r.discovery) {
@@ -443,6 +443,25 @@ function showReport(r) {
       box.append(detail);
     }
   }
+  if (r.signalTrail?.length) {
+    const trail=make('details','');
+    const duty={select:'Dış ajans seçimi',manage:'Ajans yönetimi',against:'Dış hizmete karşı ifade',closed:'Kapalı ilan'};
+    trail.append(make('summary','',r.signalTrail.length+' tarihli sinyal ve eleme nedenleri'));
+    for (const row of r.signalTrail) {
+      trail.append(make('p','',row.date+' · '+row.title));
+      sourceLink(trail,row);
+      if (row.job) trail.append(make('p','',duty[row.job.type]+' · '+row.job.fact));
+      if (!row.buyers.length) trail.append(make('p','',row.scanned?'Model aday seçmedi':'Metin sınırı nedeniyle modele iletilmedi'));
+      for (const name of row.buyers) {
+        const verdict=r.commercial?.find(c=>c.company===name);
+        const decision=r.decisions?.find(d=>d.company===name && d.url===row.url) ||
+          r.decisions?.find(d=>d.company===name);
+        const result=verdict?.status || (decision?decision.stage+' · '+decision.reason:'Ön aday');
+        trail.append(make('p','',name+' · '+result));
+      }
+    }
+    box.append(trail);
+  }
   if (r.datedSources?.length) {
     const detail=make('details','');
     detail.append(make('summary','','Markalarla eşleşen tarihli kaynaklar ('+r.datedSources.length+')'));
@@ -458,13 +477,13 @@ function showReport(r) {
     detail.append(make('summary','','Ticari değerlendirme · '+r.discovery.sent+' marka Claude’a iletildi · '+r.watch.length+' izleme'));
     detail.append(make('p','','İzleme için en az 70 fırsat puanı ve doğrulanmış ticari kanıt gerekir. Kart için ayrıca en az 70 hizmet alım niyeti puanı, açık talep, kalite ve karar alıcı kontrolü gerekir.'));
     const origins=r.commercial.filter(c=>c.originProof);
-    if (origins.length) detail.append(make('p','',origins.length+' markanın ABD kuruluş veya merkez bilgisi resmî kaynaktan doğrulandı.'));
+    if (origins.length) detail.append(make('p','',origins.length+' markanın ABD kuruluş veya merkez bilgisi doğrulandı.'));
     const rank=c=>c.status.startsWith('Kart')?2:c.status==='İzleme'?1:0;
     for (const c of [...r.commercial].sort((a,b)=>rank(b)-rank(a)||(b.opportunity??-1)-(a.opportunity??-1))) {
       detail.append(make('strong','',[c.company,c.service,c.status].filter(Boolean).join(' · ')));
       if (Number.isInteger(c.intent)) detail.append(make('p','','Ticari fırsat '+c.opportunity+'/100 · Hizmet alım niyeti '+c.intent+'/100'));
       if (c.originProof) {
-        detail.append(make('p','','ABD bağlantısı · '+c.originProof.fact));
+        detail.append(make('p','','ABD bağlantısı · '+(c.originProof.provider || 'Resmî site')+' · '+c.originProof.fact));
         sourceLink(detail,c.originProof);
       }
       for (const f of c.proofs || []) {

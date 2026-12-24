@@ -36,7 +36,8 @@ export function uniqueBrands(picks, known, recent, skip, limit=14) {
     const company = trim(p?.company,100), domain = domainOf(p?.domain);
     const item = {company,domain};
     if(p?.origin) item.origin=p.origin;
-    if (key(company).length<3 || company.length>38 || !/^[\p{L}\p{N} &.'’+-]+$/u.test(company) ||
+    if (key(company).length<3 || company.length>38 || !/^[\p{L}\p{N} &.'’+,®™“”"\/-]+$/u.test(company) ||
+        /\/\/|\.\.|^\/|\/$/u.test(company) ||
         !/^(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/.test(domain) || intermediary.test(domain))
       skip(item,'Marka veya resmî alan adı geçersiz');
     else if (excludedBuyer(company,domain)) skip(item,'Özel sektör alıcı markası değil');
@@ -54,7 +55,7 @@ export async function inspect(io,url,domain,audit=false,company) {
   try {
     const page = io.inspect ? await io.inspect(url,domain,audit,!!company) : { text: await io.page(url,4200) };
     const originProof=company && usEvidence(company,domain,page.url || url,plain(page.identityText || page.text));
-    return { originProof, url:page.url || url, text:trim(plain(page.text),4200), links:page.links || [], date:page.date, role:page.role, store:page.store };
+    return { originProof, url:page.url || url, text:trim(plain(page.text),4200), links:page.links || [], profileLinks:page.profileLinks || [], date:page.date, role:page.role, store:page.store };
   } catch { return {url,text:'',links:[]}; }
 }
 
@@ -83,7 +84,7 @@ export async function verifyBrand(item, io, country, market) {
   const site = pages.find(p=>p.originProof && names(p.text,company)) ||
     pages.find(p=>names(p.text,company) && market.test(p.text)) || pages.find(eligible);
   const team=pages.find(p=>names(p.text,company) && /\d[\d,.+–-]*\s+(?:employees|team members|çalışan|personel|kişilik ekip)/iu.test(p.text));
-  return {...item,originProof,storefront:eligible(home) && /add to cart|shop now|online store|sepete ekle|satın al/i.test(home.text),
+  return {...item,originProof,profileLinks:pages.flatMap(p=>p.profileLinks || []),storefront:eligible(home) && /add to cart|shop now|online store|sepete ekle|satın al/i.test(home.text),
     site:site.text,siteUrl:site.url,links:home.links,store:home.store,
     teamPage:team?.url,teamText:team?.text};
 }
@@ -132,7 +133,7 @@ export function evidenceFor(target,rows) {
     if (!potential(row) || indexPage.test(row.title+' '+row.content.slice(0,180))) continue;
     const text = row.title+' '+row.content;
     const at = words(text).indexOf(words(target.company));
-    if (at<0 || !potential({title:text.slice(Math.max(0,at-120),at+250)})) continue;
+    if (at<0 || !potential({url:row.url,title:text.slice(Math.max(0,at-120),at+250)})) continue;
     // A rival named only in a list is not the subject of the headline.
     const namedInTitle=names(row.title,target.company);
     if (!namedInTitle && /\b(?:competitors?|peers|rivals?|alternatives to|competes with|compared to|similar to)\b|rakipleri/iu.test(text.slice(Math.max(0,at-125),at))) continue;

@@ -1,3 +1,5 @@
+import { jobEvidence, jobTitle } from './job-evidence.mjs';
+import { resolveProfiles } from './company-profiles.mjs';
 import { reviewable, purchaseProof, currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
 import { appendChecks, checkResults, serviceQueries } from './service-checks.mjs';
 import { ledger } from './budget.mjs';
@@ -207,6 +209,7 @@ export function report(state, usage) {
     matched: usage.matched,
     signals: usage.signals,
     datedSources:usage.datedSources,
+    signalTrail:usage.signalTrail,
     coverage: usage.coverage,
     audits: usage.audits,
     siteOnly: usage.siteOnly,
@@ -215,6 +218,16 @@ export function report(state, usage) {
     verified: usage.verified || 0,
     yield_by_source: usage.yield_by_source || {},
   };
+}
+
+async function saveSources(db,run,rows) {
+  if (!rows.length) return;
+  await db('travis_run_sources?on_conflict=run_id,url',{
+    method:'POST',prefer:'resolution=ignore-duplicates,return=minimal',
+    body:rows.map(({url,title,content,published_date,source_type})=>({
+      url,title,content,published_date,source_type:source_type || 'direct',run_id:run.id
+    }))
+  });
 }
 
 async function collect(db, run, io, state, usage, reserve) {
@@ -244,11 +257,11 @@ async function collect(db, run, io, state, usage, reserve) {
   Object.assign(usage,{decisions:[],qualified:0,researched:0,matched:0,signals:0});
   const discover=state.signalFirst?demandPool:sourcePool;
   const {pool,events}=await discover(io,country,history,prior,raw,known,usage,state,reserve,
-    (item,reason)=>record(usage,item,'Hedef kitle',reason),seen);
+    (item,reason)=>record(usage,item,'Hedef kitle',reason),seen,rows=>saveSources(db,run,rows));
   usage.shortlisted = pool.length;
   const market = territory[country] || /founded in|headquartered|American (brand|company)|US-based/i;
   // Two bounded batches leave time for redirects, market evidence and the checkpoint.
-  const verified = [];
+  const verified = [], unresolved=[];
   let sites=0;
   const width=io.seedSearch?10:7;
   for (let n=0; n<pool.length; n+=width) {
@@ -268,12 +281,20 @@ async function collect(db, run, io, state, usage, reserve) {
           sites++;
           if (state.signalFirst && !target.linksFound.length)
             record(usage,target,'Sinyal','Markaya ait güncel gelişme doğrulanamadı');
+          else if (state.signalFirst && country==='US' && !target.originProof) unresolved.push(target);
           else if (state.signalFirst && !profileFor(target,null,null,country).market)
             record(usage,target,'Pazar',country==='US'?'Resmî sitede ABD kuruluş veya merkez bilgisi doğrulanamadı':'Hedef pazardaki faaliyet doğrulanamadı');
           else verified.push(target);
         }
       }
     });
+  }
+  if (unresolved.length) {
+    await resolveProfiles(unresolved,io,usage,state);
+    for (const t of unresolved) {
+      if (profileFor(t,null,null,country).market) verified.push(t);
+      else record(usage,t,'Pazar','ABD kuruluş veya merkez bilgisi doğrulanamadı');
+    }
   }
   // A later prospect with first-party evidence can displace an earlier generic shop.
   // Discovery signals order the queue only. They never add qualification points.
@@ -413,16 +434,47 @@ async function research(db,run,io,state,usage,reserve) {
     else state.warnings.push(pending[i][0] + ' kaynağı kullanılamadı.');
   });
   const selected = selectSources(raw,seen,country);
+  // Official JobPosting descriptions may carry the duty beyond the public
+  // excerpt. Keep that text in memory only and check it before assessment.
+  const descriptions=new Map(raw.filter(r=>r.source_type==='direct' && r.title?.includes(' · Job · '))
+    .map(r=>[canonical(r.url),trim(r.content,16000)]));
+  const jobPages=new Map();
+  if (state.signalFirst) {
+    // Fetch a bounded number of public descriptions before gating. A job
+    // description can support monitoring, never an external buying request.
+    const jobs=new Set(targets.flatMap(t=>evidenceFor(t,selected)
+      .filter(r=>jobTitle(r) || signals(r).includes('jobs')).slice(0,2)));
+    await Promise.all([...jobs].slice(0,20).map(async row=>{
+      const body=descriptions.has(row.url)?row.title+' '+descriptions.get(row.url):
+        await io.page(row.url,20000).catch(()=>'');
+      jobPages.set(row.url,body);
+    }));
+  }
   const matched = new Map();
   state.items = [];
   if (state.sourced) state.commercial=[];
   for (const target of targets) {
     let events = evidenceFor(target,selected);
+    const duties=new Map();
     if (state.signalFirst) {
-      events=events.filter(actionable);
+      events=events.filter(actionable).filter(row=>{
+        const job=jobEvidence(row,target.company,jobPages.get(row.url));
+        if (!job) return true;
+        duties.set(row.url,job);
+        const trace=usage.signalTrail?.find(s=>s.url===row.url);
+        if (trace) trace.job=job;
+        if (['closed','against'].includes(job.type)) {
+          record(usage,{...target,row},'İş ilanı',job.type==='closed'?'İlan kapalı':'Dış hizmet kullanımına karşı ifade bulundu');
+          return false;
+        }
+        return true;
+      });
       // Never let an incidental mention outrank the buyer's own live request.
       const priority = row => {
-        const signal=profileFor(target,null,row,country).facts[0]?.signal;
+        const job=duties.get(row.url);
+        const signal=profileFor(target,null,row,country,null,job).facts[0]?.signal;
+        if (job?.type==='select') return 380;
+        if (job?.type==='manage') return 350;
         return ({brief:400,senior:250,event:120}[signal]||0)+demandRank(row);
       };
       events.sort((a,b)=>priority(b)-priority(a));
@@ -456,7 +508,8 @@ async function research(db,run,io,state,usage,reserve) {
     }
     const item = { ...brand, row:events[0], audit:audit?.issues.length ? audit : undefined };
     linkSignals([item],events.filter(r=>r.url!==brand.siteUrl));
-    if (state.sourced) state.commercial.push(profileFor(target,audit,item.row,country,item.related));
+    if (state.sourced) state.commercial.push(profileFor(target,audit,item.row,country,item.related,
+      duties.get(item.row.url)));
     state.items.push(item);
   }
   if (state.signalFirst) {
@@ -506,15 +559,11 @@ async function research(db,run,io,state,usage,reserve) {
   usage.sources = {};
   for (const row of rows) usage.sources[row.source_type] = (usage.sources[row.source_type] || 0) + 1;
 
-  if (rows.length)
-    await db('travis_run_sources?on_conflict=run_id,url', {
-      method: 'POST',
-      prefer: 'resolution=ignore-duplicates,return=minimal',
-      body: rows.map((r) => ({ ...r, run_id: run.id })),
-    });
+  const archived=new Set(usage.signalTrail?.map(s=>s.url));
+  await saveSources(db,run,rows.filter(r=>!archived.has(r.url)));
   await Promise.all(state.items.map(async item=>{
     if (['site_audit','ad_library'].includes(item.row.source_type)) return;
-    const body = trim(plain(await io.page(item.row.url,3200).catch(()=>'')),3200);
+    const body = trim(plain(jobPages.has(item.row.url)?jobPages.get(item.row.url):await io.page(item.row.url,3200).catch(()=>'')),3200);
     item.row = {...item.row,content:trim(item.row.content+' '+body,3000)};
   }));
   state.phase = state.items.length || state.commercial?.length ? 2 : 4;

@@ -1,3 +1,4 @@
+import {validProfileProof} from './company-profiles.mjs';
 import { hasUSStatement } from './market.mjs';
 import { directoryEntry, eventText, excludedSource, excludedBuyer, signals, signalRank } from './signals.mjs';
 import { originClaim } from './origin.cjs';
@@ -142,8 +143,10 @@ export function qualify(verdict, item, country, reject = () => null) {
   const place = verdict.geography;
   const origin=country==='US' && item.originProof;
   const host=origin && canonical(origin.url) && new URL(origin.url).hostname;
-  const quotedOrigin=host && (host===domain || host.endsWith('.'+domain)) &&
-    place===origin.fact && supported(place,origin.fact) && hasUSStatement(origin.fact);
+  const quotedOrigin=host && place===origin.fact && supported(place,origin.fact) &&
+    (origin.provider ? validProfileProof(item,origin) :
+      (host===domain || host.endsWith('.'+domain)) && hasUSStatement(origin.fact));
+  if (origin?.provider && !quotedOrigin) return reject('Kurumsal merkez alıntısı doğrulanamadı',true);
   if (!quotedOrigin && !supported(place, site) && !supported(place, source)) return reject('Ülke alıntısı doğrulanamadı', true);
   if (country === 'US' ? !quotedOrigin && !originClaim(place) : !territory[country]?.test(place))
     return reject('Pazar veya ABD menşei kanıtlanamadı', true);

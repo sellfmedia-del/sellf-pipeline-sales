@@ -287,10 +287,12 @@ function sameBrand(url,domain) {
 }
 export function brandPage(html,url,domain) {
   if (!sameBrand(url,domain)) return {};
-  const links = new Set();
+  const links = new Set(), profileLinks = new Set();
   for (const match of html.matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']{1,350})["']/gi)) {
     try {
       const link = new URL(match[1],url);
+      if (profileLinks.size<2 && /^https:\/\/(?:www\.)?(?:linkedin\.com\/company|inc\.com\/profile)\/[\w-]+\/?$/i.test(link.origin+link.pathname))
+        profileLinks.add(link.origin+link.pathname);
       if (!sameBrand(link,domain) || !/about|our-story|our-company|our-history|who-we-are|hakkimizda|biz-kimiz|career|jobs|kariyer|insan-kaynak|press|news|haber|basin|marketing|growth|seo|crm|commerce|pazarlama|ticaret|paid[-_](media|search|social)|acquisition|retention/i.test(link.pathname)) continue;
       link.hash='';
       link.search='';
@@ -308,14 +310,15 @@ export function brandPage(html,url,domain) {
   const jobs=entries.filter(d=>d['@type']==='JobPosting');
   const job=jobs.length===1 && jobs[0];
   const role=job && (!job.validThrough || Date.parse(job.validThrough)>=Date.now()) ?
-    {employer:clean(job.hiringOrganization?.name,100),title:clean(job.title,120),body:clean(job.description,900)} : null;
+    {employer:clean(job.hiringOrganization?.name,100),title:clean(job.title,120),body:clean(job.description,16000)} : null;
   const date = jobs.length ? (role && job.datePosted) : meta || (entries.length===1 ? entries[0].datePublished : '');
-  return {url:url.href,links:[...links],role,date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
+  return {url:url.href,links:[...links],profileLinks:[...profileLinks],role,date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
 }
-async function pageText(raw, max = 5600, domain, audit = false, directory = false, identity = false) {
+async function pageText(raw, max = 5600, domain, audit = false, directory = false, identity = false, profile = false) {
   let url = await publicUrl(raw);
   let response;
   for (let hop = 0; hop < 3; hop++) {
+    if (profile && url.href!==raw) return '';
     if (domain && !sameBrand(url,domain)) return '';
     response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(9000),
       headers: { 'User-Agent': 'SellfTravis/1.0 (+research; contact: sellfmedia.com)' } });
@@ -349,6 +352,8 @@ async function pageText(raw, max = 5600, domain, audit = false, directory = fals
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&(?:nbsp|amp|quot|lt|gt);/g, ' ')
     .replace(/\s+/g, ' ').trim()}`.slice(0, max);
+  if (profile) return {url:url.href,title:clean(html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1],180),
+    content:clean(html.replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' '),14000)};
   if (!domain) return text;
   const title = html.match(/<title\b[^>]*>([^<]{1,220})<\/title>/i)?.[1] || '';
   const store = audit ? (await import('../travis/site-audit.mjs')).siteSnapshot(html,url.href,domain) : undefined;
@@ -495,7 +500,19 @@ export async function travisSearchPair(queries,discovery=false) {
   if (answers.every(r=>r.status==='rejected')) throw Error('Arama yapılamadı');
   return answers.flatMap(r=>r.status==='fulfilled'?r.value:[]);
 }
+// Two single-credit calls share the existing direct reservation, even when
+// the second is deferred until we know which US buyers need HQ evidence.
+export async function basicSearch(query,profile=false) {
+  const rows=await tavily(query,{tavily_credits:0},0,profile?0:30,true);
+  return rows.map(r=>({...r,published_date:r.search_date,source_type:'direct'}));
+}
 const adapters = {
+  basic:basicSearch,
+  readProfile:async url=>{
+    const {profileUrl}=await import('../travis/company-profiles.mjs');
+    if (!url || profileUrl(url)!==url) return null;
+    return pageText(url,14000,new URL(url).hostname,false,false,false,true);
+  },
   directory:async(country,focus,turn)=>{
     const {publicSources}=await import('../travis/directories.mjs');
     return publicSources(country,focus,url=>pageText(url,0,new URL(url).hostname,false,true),turn);

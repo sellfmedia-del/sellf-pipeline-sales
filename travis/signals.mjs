@@ -1,3 +1,4 @@
+import {jobTitle} from './job-evidence.mjs';
 // Signal labels guide discovery only. They never grant points or bypass evidence checks.
 const government = /\b(?:police (?:force|department|service)|sheriff|county (?:council|government|department|police)|city of |government (?:agency|department|office)|department of |ministry of |municipality|chamber of commerce|chamber of trade|county government|city hall|public agency|federal agency|public authority|public sector|city council|school district|local authority|council seeks|NHS trust)\b|belediye|bakanlığ|emniyet müdür|ticaret odası|sanayi odası|kamu kurum|valiliği|kaymakamlığ/iu;
 const provider = /\b(?:we (?:are|'re) (?:an? )?(?:marketing|advertising|digital|recruitment) agency|agency (?:hiring|is hiring|seeks|launches|appoints)|marketing agencies|agency for hire|service provider|consultancy firm|recruitment agency|staffing firm|non-?profit|charity)\b|ajansımız|ajansı (?:yeni|işe|eleman)|hizmet sağlayıcısı|sivil toplum kuruluşu/iu;
@@ -36,7 +37,9 @@ export function excludedSource(row, country) {
   if (/^(?:in review|this week in|how to|why |top [0-9]+ |investor alert|class action|are .+fair deals)|news and archive$/iu.test(row.title)) return true;
   if (/reintroduce myself|i['’]m .{0,60}a fractional (?:cmo|chief marketing officer)|partnership to help (?:international|global) brands|our agency (?:offers|provides)|we help brands/iu.test(snippet)) return true;
   if (country === 'US' && /^(?:foreign brands|international retailers)\b/i.test(row.title)) return true;
-  return publicDomain.test(host) || government.test(snippet) || provider.test(snippet) ||
+  // The object of a buyer's management duty is not the hiring organization.
+  const employer=jobTitle(row)?snippet.replace(/\b(?:manage|select|evaluate|oversee|coordinate|work with)(?:\s+(?:external|digital|our|existing|the|multiple)){0,3}\s+marketing agencies\b/giu,' '):snippet;
+  return publicDomain.test(host) || government.test(snippet) || provider.test(employer) ||
     (country === 'US' && foreignEntry.test(row.title));
 }
 
@@ -60,7 +63,7 @@ export function signals(row) {
   const tags = [];
   if (/^(?:in review|this week in|how to|why |top [0-9]+ )/iu.test(row.title)) return tags;
   if (toBuyer.test(s)) tags.push('agency');
-  if (!blockedHiring.test(s) && near(s, opening, discipline, 82)) tags.push('jobs');
+  if (!blockedHiring.test(s) && (near(s, opening, discipline, 82) || jobTitle(row))) tags.push('jobs');
   if (near(s, appointment, leader, 46)) tags.push('leadership');
   if (capital.test(s)) tags.push('funding');
   if (channel.test(s)) tags.push('expansion');

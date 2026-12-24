@@ -232,6 +232,18 @@ export async function preview(req, res) {
       sampleDemand(io);
       // Show a US fallback using synthetic XML only. No network, database or provider calls.
       if (req.query.sample==='US') {
+        // The example company, profile response and posting are synthetic.
+        const {inspect,page,judge}=io;
+        io.basic=async(_query,profiles)=>profiles?[{
+          title:'NoraBrook | LinkedIn',url:'https://www.linkedin.com/company/travis-norabrook-demo/',
+          snippet:'Website https://norabrook.example Headquarters Dallas, Texas Type Privately Held'
+        }]:[];
+        io.inspect=async(url,domain,...args)=>domain==='norabrook.example'?
+          {text:'NoraBrook shop products. Shop now.'}:inspect(url,domain,...args);
+        io.page=async url=>url.endsWith('/demand/1')?
+          'NoraBrook. Evaluate, select and manage external marketing agencies.':page(url);
+        io.judge=async prompt=>(await judge(prompt)).map(v=>v.service==='Büyüme'?
+          {...v,basis:v.basis.concat('B'+v.index+'F1'),why:'İlanda ajans seçim sorumluluğu var.'}:v);
         const date=new Date().toISOString().slice(0,10);
         io.rate=createRateReader({request:async url=>url.includes('ecb.europa.eu') ?
           new Response('<Cube time="'+date+'"><Cube currency="USD" rate="1.10"/><Cube currency="TRY" rate="55"/></Cube>') :

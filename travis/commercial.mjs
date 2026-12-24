@@ -1,3 +1,5 @@
+import {jobTitle} from './job-evidence.mjs';
+import {validProfileProof} from './company-profiles.mjs';
 import { stalePromotion } from './site-audit.mjs';
 import { usEvidence } from './market.mjs';
 import { excludedBuyer, signals } from './signals.mjs';
@@ -16,7 +18,7 @@ export function relevantIssue(issue) {
 
 // Facts stay attached to server-owned sources. Page observation dates are not
 // publication dates. Neither a catalogue entry nor a tracking tag is a trigger.
-export function profileFor(target,audit,event,country,related) {
+export function profileFor(target,audit,event,country,related,job) {
   const {company,domain,origin,size}=target;
   const facts=[];
   function add(kind,p,date,external=false,signal) {
@@ -32,14 +34,17 @@ export function profileFor(target,audit,event,country,related) {
     const match=procurement.exec(text);
     const start=match?text.toLowerCase().lastIndexOf(company.toLowerCase(),match.index):-1;
     const fact=trim(start>0 && request(text,company)?text.slice(start):text,165);
-    const tags=signals({title:fact});
+    const tags=signals({title:fact,url:event.url});
     const senior=tags.includes('jobs') && /head of|director|vp of|chief marketing|pazarlama müdür|direktör/iu.test(fact) &&
       /marketing|e-?commerce|growth|performance|CRM|pazarlama|ticaret/iu.test(fact);
     const active=!closed.test(event.title+' '+event.content) && key(fact).includes(key(company)) &&
       !/giveaway|gift guide|^best |^top [0-9]+|how to|sponsored content/iu.test(event.title);
-    const signal=!active ? undefined : request(fact,company)?'brief':senior?'senior':
+    const vacancy=jobTitle(event) || tags.includes('jobs') && /\b(?:apply|hiring|vacancy|jobs?)\b|iş ilanı/iu.test(fact);
+    const signal=!active ? undefined : job?'agencyRole':!vacancy && request(fact,company)?'brief':senior?'senior':
       tags.some(t=>['jobs','leadership','funding','expansion'].includes(t))?'event':undefined;
     add('Gelişme',{url:event.url,fact},event.published_date,true,signal);
+    if (active && job) add(job.type==='select'?'İlanda ajans seçimi':'İlanda ajans yönetimi',
+      {url:event.url,fact:job.fact},event.published_date,true,'roleDuty');
     // linkSignals has already checked a distinct publisher and event class.
     if (signal && related && fresh(related.published_date) && !closed.test(related.excerpt)) {
       const excerpt=trim(related.excerpt,165);
@@ -70,7 +75,7 @@ export function profileFor(target,audit,event,country,related) {
   const start=site.toLowerCase().indexOf(company.toLowerCase());
   const local=start>=0 ? site.slice(Math.max(0,start-180),start+company.length+270) : site.slice(0,350);
   const originProof=country==='US' ? target.originProof || usEvidence(company,domain,target.siteUrl,site) : undefined;
-  const market=!excludedBuyer(company,domain,site) && (country==='US'?!!originProof:
+  const market=!excludedBuyer(company,domain,site) && (country==='US'?(originProof?.provider?validProfileProof(target,originProof):!!originProof):
     !!key(company) && key(local).includes(key(company)) && !!territory[country]?.test(local));
   return {company,domain,size,channel:origin?.kind,facts,market,originProof,observed:audit?.observedAt?.slice(0,10)};
 }
@@ -102,7 +107,7 @@ const instructions=bound=>' For EVERY index give independent integer scores 0-10
   (bound?'Copy the first fact ID and BOTH IDs for paired signals. Keep index numeric. Each text field needs 5-45 characters. ':
     'Use basis=[] if nothing relevant, cite BOTH indices for paired signals. ')+
   '70+ opportunity requires a concrete active need: relevant senior hire, agency search, or two complementary observations. 70+ intent requires an explicit procurement request. '+
-  'Use why to explain opportunity and risk to explain intent. Give a brand-specific Turkish rationale, timing and missing proof in <=45 chars each. Cite the actual offer, role or product. No placeholders. Ads alone do not prove spend or problems. A job is not an agency request. '+
+  'Use why to explain opportunity and risk to explain intent. Give a brand-specific Turkish rationale, timing and missing proof in <=45 chars each. Cite the actual offer, role or product. No placeholders. Ads alone do not prove spend or problems. A job is not an agency request. Agency selection or management duties are watch-only. Cite the job and duty together, distinguish selecting from managing. '+
   'Ad counts describe creatives only. Never infer spend, scale, investment or continuous activity from counts. The observed date is a snapshot, not a launch or start date. Rewards menus alone do not prove a new initiative. Product and category examples provide context only. '+
   'For brief=true ALSO provide the full qualification fields above. Quote the buyer and active request verbatim for fact. Otherwise omit extra fields. Max 300 tokens per brief, 95 otherwise.';
 
@@ -155,7 +160,7 @@ const factId=(i,j)=>'B'+i+'F'+j;
 export function reviewable(profile) {
   if (!profile.market) return;
   const facts=profile.facts.filter(f=>fresh(f.date || profile.observed));
-  const event=facts.find(f=>f.kind==='Gelişme' && ['brief','senior','event'].includes(f.signal));
+  const event=facts.find(f=>f.kind==='Gelişme' && ['brief','senior','event','agencyRole'].includes(f.signal));
   if (!event) return;
   const pair=facts.find(f=>f!==event && enough([event,f]));
   if (!enough([event]) && !pair) return;
@@ -164,6 +169,8 @@ export function reviewable(profile) {
 
 function enough(proofs) {
   if (proofs.some(f=>['brief','senior'].includes(f.signal))) return true;
+  if (proofs.length===2 && proofs[0].url===proofs[1].url &&
+      proofs.map(f=>f.signal).sort().join('+')==='agencyRole+roleDuty') return true;
   if (proofs.length!==2 || proofs[0].url===proofs[1].url) return false;
   const types=proofs.map(f=>f.signal).sort().join('+');
   return ['ad+issue','ad+model','ad+offer','ad+event','event+issue','event+model','event+offer','event+support','issue+offer'].includes(types);
