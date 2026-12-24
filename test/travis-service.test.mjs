@@ -45,11 +45,11 @@ test('six initial stores without a complete signal activate four reserves and se
       calls++;
       const rows=JSON.parse(prompt.split('\n').at(-1));
       assert.equal(rows.length,10);
-      assert.ok(rows.every(r=>r.reviewOnly));
+      assert.ok(rows.every(r=>!r.brief));
       const seo=rows.find(r=>r.company==='RetailCo5');
       assert.match(seo.facts[0],/SEO/);
       return [{index:0,match:true,country:'US',points:[30,25,20,15,10],confidence:'high'},
-        {index:seo.index,basis:0,service:'SEO',why:'Ürün görünürlüğü',timing:'Katalogda listeleniyor',risk:'Bilinçli olabilir'}];
+        {index:seo.index,opportunity:45,intent:10,basis:[0],service:'SEO',why:'Ürün görünürlüğü',timing:'Katalogda listeleniyor',risk:'Bilinçli olabilir'}];
     };
   });
   assert.equal(result.researched,10);
@@ -82,13 +82,13 @@ test('verified advertiser outside model picks and a dated reserve enter the exis
       const rows=JSON.parse(prompt.split('\n').at(-1));
       assert.ok(rows.some(r=>r.company==='RetailCo9'));
       return [{...(await original())[0],index:rows.find(r=>r.company==='RetailCo9').index,
-        fact:'RetailCo9 is hiring a performance marketing director',scale:'with 60 employees'}];
+        opportunity:79,intent:19,basis:[0],service:'Performans',fact:'RetailCo9 is hiring a performance marketing director',scale:'with 60 employees'}];
     };
   });
   assert.equal(result.shortlisted,20);
   assert.ok(result.origins.slice(0,6).some(t=>t.company==='RetailCo19'));
-  assert.equal(view.leads[0].company,'RetailCo9');
-  assert.equal(view.leads[0].review_status,'pending');
+  assert.equal(result.watch[0].company,'RetailCo9');
+  assert.equal(view.leads.length+result.matches,0);
   assert.equal(result.coverage.jobs,1);
   assert.equal(searches,2);assert.equal(judges,1);
   assert.equal(result.kurus,907);
@@ -160,11 +160,12 @@ test('more reviewed shops never expand provider inputs or crowd out existing ver
   }
 });
 
-test('all preview markets include two independent hypotheses without changing lead or watch counts',async()=>{
+test('all preview markets score every brand, isolate two weak signals and retain a genuine watch',async()=>{
   for (const market of ['TR','UK','US']) {
     const {result,view}=await simulate(market,sampleService);
     assert.equal(result.discovery.backups,1);
-    const ideas=result.commercial.filter(c=>c.status==='Hipotez');
+    const ideas=result.commercial.filter(c=>['WillowStone','CedarCove'].includes(c.company));
+    assert.equal(result.discovery.scored,7);
     assert.equal(result.discovery.sent,7);
     assert.deepEqual(ideas.map(c=>c.service).sort(),['CRM','SEO']);
     assert.equal(result.kurus,907);
@@ -182,11 +183,11 @@ test('acquisition campaign plus current ad can trigger CRM investigation, never 
       if(audit) p.store=siteSnapshot(p.text+' Save 15% on your first purchase.',url,host);
       return p;
     };
-    io.judge=async()=>[{index:0,service:'CRM',basis:1,why:'İlk sipariş teklifi',timing:'Kampanya görünür durumda',risk:'Tekrar sipariş oranı belirsiz'}];
+    io.judge=async()=>[{index:0,service:'CRM',opportunity:67,intent:15,basis:[1],why:'İlk sipariş teklifi',timing:'Kampanya görünür durumda',risk:'Tekrar sipariş oranı belirsiz'}];
   });
   assert.equal(result.discovery.sent,1);
   assert.equal(result.commercial[0].service,'CRM');
-  assert.match(result.commercial[0].fact,/15%/);
+  assert.match(result.commercial[0].proofs[0].fact,/15%/);
   assert.equal(result.total_added+result.matches+view.leads.length+result.watch.length,0);
 });
 
@@ -207,7 +208,8 @@ test('20 stores can share one capped review and optional repair across exchange-
         assert.ok(Buffer.byteLength(prompt)<=(retry?2450:11000));
         const rows=JSON.parse(prompt.split('\n').at(-1));
         assert.equal(rows.length,retry?1:20);
-        assert.equal(rows.filter(r=>!r.reviewOnly).length,retry?1:6);
+        assert.equal(rows.filter(r=>r.brief).length,0);
+        assert.ok(!retry);
         return [];
       };
     });

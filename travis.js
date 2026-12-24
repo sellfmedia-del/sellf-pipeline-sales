@@ -416,7 +416,8 @@ function showReport(r) {
   for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source==='ad_library'?'Reklam ve site denetimi':source)+' · '+n+' kart');
   if (Number.isInteger(r.researched)) {
     line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
-    line(r.signals+' güncel gelişme · '+r.matched+' marka intent puanlamasına uygun');
+    line(r.signals+' güncel gelişme · '+(Number.isInteger(r.discovery?.scored)?
+      r.discovery.scored+' / '+r.researched+' marka iki ayrı puan aldı':r.matched+' marka intent puanlamasına uygun'));
   } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
   if (r.discovery) {
     const d=r.discovery;
@@ -437,7 +438,26 @@ function showReport(r) {
       box.append(detail);
     }
   }
-  if (r.commercial?.length) {
+  if (r.commercial?.length && Number.isInteger(r.discovery?.scored)) {
+    const detail=make('details','');
+    detail.open=true;
+    detail.append(make('summary','','Ticari değerlendirme · '+r.discovery.sent+' marka Claude’a iletildi · '+r.watch.length+' izleme'));
+    detail.append(make('p','','İzleme için en az 70 fırsat puanı ve doğrulanmış ticari kanıt gerekir. Kart için ayrıca en az 70 hizmet alım niyeti puanı, açık talep, kalite ve karar alıcı kontrolü gerekir.'));
+    const rank=c=>c.status.startsWith('Kart')?2:c.status==='İzleme'?1:0;
+    for (const c of [...r.commercial].sort((a,b)=>rank(b)-rank(a)||(b.opportunity??-1)-(a.opportunity??-1))) {
+      detail.append(make('strong','',[c.company,c.service,c.status].filter(Boolean).join(' · ')));
+      if (Number.isInteger(c.intent)) detail.append(make('p','','Ticari fırsat '+c.opportunity+'/100 · Hizmet alım niyeti '+c.intent+'/100'));
+      for (const f of c.proofs || []) {
+        detail.append(make('p','',[f.kind,f.date || c.observed,f.fact].filter(Boolean).join(' · ')));
+        sourceLink(detail,f);
+      }
+      for (const text of [c.why,c.timing && 'Zamanlama · '+c.timing,c.risk && 'Eksik kanıt veya risk · '+c.risk,c.reason])
+        if (text) detail.append(make('p','',text));
+      if (c.points) detail.append(make('p','','Kart kontrolü · '+['Niyet','İhtiyaç','Kapasite','Aciliyet','Uyum'].map((name,i)=>name+' '+c.points[i]+'/'+[30,25,20,15,10][i]).join(' · ')));
+      detail.append(make('br',''));
+    }
+    box.append(detail);
+  } else if (r.commercial?.length) {
     const detail=make('details','');
     const ideas=r.commercial.filter(c=>c.status==='Hipotez');
     const missing=r.commercial.filter(c=>c.status==='Yanıt doğrulanamadı').length;
@@ -494,7 +514,8 @@ function showReport(r) {
     const score=Number.isInteger(d.score)?' ('+d.score+'/100)':'';
     line(d.stage+' · '+d.company+score+' · '+d.reason);
   }
-  for (const w of r.watch) line('İzleme · '+w.company+' ('+w.score+'/100) · '+w.reason);
+  for (const w of r.watch) line('İzleme · '+w.company+' ('+(Number.isInteger(w.intent)?
+    'Fırsat '+w.score+'/100 · Niyet '+w.intent+'/100':w.score+'/100')+') · '+w.reason);
   if (r.unselected?.length) {
     const details=make('details','');
     details.append(make('summary','',r.unselected.length+' olay başlığı ön aday listesine girmedi'));

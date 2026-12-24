@@ -1,4 +1,4 @@
-import { currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
+import { purchaseProof, currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
 import { appendChecks, checkResults, serviceQueries } from './service-checks.mjs';
 import { ledger } from './budget.mjs';
 import { auditBrand, auditSummary, liveEvidence } from './site-audit.mjs';
@@ -408,9 +408,9 @@ async function research(db,run,io,state,usage,reserve) {
     const events = evidenceFor(target,selected);
     const {links,store,...brand} = target;
     const audit = audits.get(target.domain);
-    if (state.sourced) state.commercial.push(profileFor(target,audit,events[0]));
     if (!events.length) {
-      if (audit?.issues.length && currentAd(target)) {
+      if (state.sourced) state.commercial.push(profileFor(target,audit,null,country));
+      if (audit?.issues.length && currentAd(target) && audit.campaign?.kind!=='Ajans arayışı') {
         const ad=target.origin.ad;
         state.items.push({...brand,audit,row:{source_type:'ad_library',title:ad.fact,content:'',
           published_date:ad.date,url:ad.url}});
@@ -432,13 +432,15 @@ async function research(db,run,io,state,usage,reserve) {
     for (const event of events) matched.add(event);
     const item = { ...brand, row:events[0], audit:audit?.issues.length ? audit : undefined };
     linkSignals([item],events.filter(r=>r.url!==brand.siteUrl));
+    if (state.sourced) state.commercial.push(profileFor(target,audit,item.row,country,item.related));
     state.items.push(item);
   }
   if (state.items.length>6) {
-    const priority=t=>signalRank(t.row)+(t.audit?.issues[0]?.strong?5:0)+(t.related?3:0)+(t.origin?.ad?2:0);
+    const requested=new Set(state.commercial?.filter(p=>p.facts.some(f=>f.signal==='brief')).map(p=>p.domain));
+    const priority=t=>Number(requested.has(t.domain))*100+signalRank(t.row)+(t.audit?.issues[0]?.strong?5:0)+(t.related?3:0)+(t.origin?.ad?2:0);
     state.items.sort((a,b)=>priority(b)-priority(a));
     for (const item of state.items.splice(6)) {
-      record(usage,item,'Yedek','Intent puanlamasına altı daha güçlü aday seçildi');
+      record(usage,item,'Yedek','Ayrıntılı kart doğrulamasında altı aday önceliklendirildi');
       usage.brand_domains=usage.brand_domains.filter(d=>d!==item.domain);
     }
   }
@@ -563,16 +565,12 @@ async function review(io, state, usage, reserve) {
   const { prompt, selected } = appendChecks(judgePrompt(state.items, country, false, state.commercial),state.probes || [],state.items.length);
   if (!(await reserve('claude'))) throw Error('Değerlendirme bütçesi yetersiz');
   const verdicts = await io.judge(prompt);
-  // Only the original evidence-backed items have scoring indices. Commercial
-  // hypotheses never enter the repair queue or the contact lookup.
+  // All brands get two scores. Only an explicit request may enter the
+  // existing independent checks for evidence, geography, scale and contacts.
   if (state.commercial) {
     usage.discovery.sent=selected.length;
     usage.commercial=commercialResults(state.commercial,selected,verdicts,state.items);
-    const compact=selected.filter(r=>r.reviewOnly && r.index<state.items.length);
-    if (compact.length) {
-      usage.matched-=compact.length;
-      state.warnings.push('Metin sınırı nedeniyle '+compact.length+' aday yalnızca ticari açıdan incelendi.');
-    }
+    usage.discovery.scored=usage.commercial.filter(c=>Number.isInteger(c.intent)).length;
     delete state.commercial;
   }
   // Investigation results never enter qualify(), watch, Apollo or publication.
@@ -585,6 +583,7 @@ async function review(io, state, usage, reserve) {
   usage.decisions ||= [];
   usage.retry_urls ||= [];
   function evaluate(item, verdict, retry = false) {
+    const assessment=usage.commercial?.[state.items.indexOf(item)];
     const score = classify(verdict?.points)?.score;
     const stage = retry ? 'Ek kontrol' : item.row.source_type==='site_audit' ? 'Site değerlendirmesi' :
       item.row.source_type==='ad_library' ? 'Reklam ve site değerlendirmesi' : 'Değerlendirme';
@@ -596,13 +595,22 @@ async function review(io, state, usage, reserve) {
       }
       return null;
     });
-    if (usage.commercial) {
-      const outcome={company:item.company,status:accepted?'Intent puanlandı':verdict?'Intent elendi':'Yanıt doğrulanamadı',
-        url:item.row.url,why:accepted?.why,timing:accepted?.timing,risk:accepted?.risk,
-        reason:accepted?accepted.need:usage.decisions.at(-1).reason};
-      const previous=usage.commercial.findIndex(r=>r.company===item.company);
-      if (previous>=0) usage.commercial[previous]=outcome;
-      else usage.commercial.push(outcome);
+    if (assessment) {
+      if (Array.isArray(verdict?.points) && score!==undefined) assessment.points=verdict.points;
+      if (!accepted) {
+        assessment.reason=usage.decisions.at(-1).reason;
+        return;
+      }
+      if (!purchaseProof(item,verdict)) {
+        assessment.reason='Markaya ait açık hizmet arayışı kaynakta doğrulanamadı.';
+        record(usage,item,stage,assessment.reason,score);
+        return;
+      }
+      assessment.reason=accepted.required?'Hizmet arayışı doğrulandı.':accepted.watchReason || 'Kart için yeterli kalite puanı yok.';
+      if (!accepted.required) return;
+      assessment.status='Karar alıcı kontrolü';
+      accepted.opportunity=assessment.opportunity;
+      accepted.intent=assessment.intent;
     }
     if (accepted) {
       record(usage, item, stage, accepted.required ? 'Karar alıcı kontrolüne geçti' : 'İzlemeye alındı', score);
@@ -610,10 +618,7 @@ async function review(io, state, usage, reserve) {
     }
   }
   for (const [index, item] of state.items.entries()) {
-    if (selected.some(v=>v.index===index && v.reviewOnly)) {
-      usage.retry_urls.unshift(item.row.url);
-      continue;
-    }
+    if (usage.commercial && !usage.commercial[index]?.evaluate) continue;
     const included = selected.some(v => v.index === index);
     const answers = included ? verdicts.filter(v => v?.index === index) : [];
     const verdict = answers.length===1 ? answers[0] : null;
@@ -629,7 +634,8 @@ async function review(io, state, usage, reserve) {
       try {
         const answer = await io.judge(next.prompt, true);
         usage.retry_urls = usage.retry_urls.filter(url => url !== item.row.url);
-        evaluate(item, answer.find(v => v?.index === 0), true);
+        const repaired=answer.filter(v=>v?.index===0);
+        evaluate(item, repaired.length===1?repaired[0]:null, true);
       } catch {
         state.warnings.push('Ek kanıt kontrolü tamamlanamadı.');
       }
@@ -640,6 +646,14 @@ async function review(io, state, usage, reserve) {
   state.watch = qualified
     .filter((c) => !c.required)
     .map((c) => ({ company: c.company, score: c.score, reason: c.watchReason || c.risk, url: c.proof[0].url }));
+  if (usage.commercial) {
+    for (const c of usage.commercial) {
+      delete c.evaluate;
+      if (c.status==='İzleme') state.watch.push({company:c.company,score:c.opportunity,intent:c.intent,
+        reason:c.why+' · '+c.reason,url:c.url});
+    }
+    state.watch.sort((a,b)=>b.score-a.score);
+  }
   state.candidates = qualified.filter((c) => c.required);
   usage.qualified = state.candidates.length;
   // A missing verdict can be retried once on the next run. A substantive rejection stays excluded.
@@ -659,7 +673,9 @@ async function publish(db, run, io, state, usage) {
   usage.decisions ||= [];
   const outcome = (c, reason) => record(usage, {company:c.company, row:c.proof[0]}, 'Kart', reason, c.score);
   for (const c of state.candidates) {
+    const assessment=usage.commercial?.find(r=>r.company===c.company);
     if (known.has(key(c.company)) || known.has(c.domain)) {
+      if (assessment) assessment.status='Zaten kayıtlı';
       if (c.proof?.length) outcome(c, 'Marka zaten kayıtlı');
       continue;
     }
@@ -680,9 +696,11 @@ async function publish(db, run, io, state, usage) {
       state.warnings.push('Apollo sorgusu tamamlanamadı.');
     }
     if (contacts.length < c.required) {
+      if (assessment) Object.assign(assessment,{status:'İzleme',reason:'Doğrulanmış karar alıcı eksik'});
       state.watch.push({
         company: c.company,
-        score: c.score,
+        score: c.opportunity ?? c.score,
+        intent: c.intent,
         reason: 'Doğrulanmış karar alıcı eksik',
         url: c.proof[0].url,
       });
@@ -706,6 +724,7 @@ async function publish(db, run, io, state, usage) {
       await db('travis_leads', { method: 'POST', body: lead });
     } catch (e) {
       if (String(e.message).includes('23505')) {
+        if (assessment) assessment.status='Zaten kayıtlı';
         outcome(c, 'Marka zaten kayıtlı');
         continue;
       }
@@ -723,6 +742,8 @@ async function publish(db, run, io, state, usage) {
         verification: JSON.stringify({
           version,
           score: c.score,
+          opportunity:c.opportunity,
+          intent:c.intent,
           corroborated: c.corroborated,
           points: c.points,
           capacity: c.capacity,
@@ -741,6 +762,7 @@ async function publish(db, run, io, state, usage) {
     await db('travis_leads?id=eq.' + id, { method: 'PATCH', body: { contacts, contact_status: 'complete' } });
     known.add(key(c.company));
     known.add(c.domain);
+    if (assessment) assessment.status='Kart · Onay bekliyor';
     state.added = (state.added || 0) + 1;
     usage.yield_by_source[c.source] = (usage.yield_by_source[c.source] || 0) + 1;
   }

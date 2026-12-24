@@ -36,12 +36,12 @@ test('twelve-shop replay with no news covers the pool, no paid escalation or acc
       calls++;assert.ok(!retry && Buffer.byteLength(prompt)<=11000);
       const rows=JSON.parse(prompt.split('\n').at(-1));
       assert.deepEqual(rows.map(r=>r.company).sort(),[...names].sort());
-      assert.ok(rows.every(r=>r.reviewOnly));
+      assert.ok(rows.every(r=>!r.brief));
       assert.equal(rows.filter(r=>r.facts.some(f=>f.includes('Active Ads'))).length,2);
       assert.equal(rows.filter(r=>r.facts.some(f=>f.includes('15%'))).length,2);
       assert.ok(!prompt.includes('indekslemeyi kapatıyor'));
       return rows.map(r=>r.facts.some(f=>f.includes('15%'))?
-        {index:r.index,basis:0,service:'CRM',why:'İkinci siparişi ölçme',timing:'İlk satış kampanyası görünür',risk:'Tekrar oranı bilinmiyor'}:
+        {index:r.index,opportunity:45,intent:10,basis:[0],service:'CRM',why:'İkinci siparişi ölçme',timing:'İlk satış kampanyası görünür',risk:'Tekrar oranı bilinmiyor'}:
         {index:r.index,pass:'Bağımsız kanıt eksik'});
     };
   });
@@ -55,10 +55,10 @@ test('twelve-shop replay with no news covers the pool, no paid escalation or acc
 
 test('only a unique answer citing an actual fact for that brand can be reported',()=>{
   const profile={company:'Shopper',domain:'shopper.example',facts:[{kind:'Satış modeli',fact:'Subscribe and save',url:'https://shopper.example/'}]};
-  const verdict={index:0,basis:0,service:'CRM',why:'Abonelik akışı',timing:'Teklif görünür',risk:'Yenileme oranı belirsiz'};
+  const verdict={index:0,opportunity:45,intent:10,basis:[0],service:'CRM',why:'Abonelik akışı',timing:'Teklif görünür',risk:'Yenileme oranı belirsiz'};
   const {selected}=judgePrompt([],'TR',false,[profile]);
   const get=answers=>commercialResults([profile],selected,answers)[0];
-  for (const edit of [{basis:1},{basis:-1},{basis:'0'},{service:'fly'},{risk:'<script>'},{why:'https://fake.example'},{index:1},{points:[30,25,20,15,10]}])
+  for (const edit of [{basis:[1]},{basis:[-1]},{basis:'0'},{service:'fly'},{risk:'<script>'},{why:'https://fake.example'},{index:1},{opportunity:101}])
     assert.equal(get([{...verdict,...edit}]).status,'Yanıt doğrulanamadı');
   assert.equal(get([verdict,verdict]).status,'Yanıt doğrulanamadı');
   assert.equal(get([{...verdict,url:'https://fake.example'}]).url,profile.facts[0].url);
@@ -73,7 +73,7 @@ test('UTF-8 heavy catalogue fits one request and preserves distinct indices',()=
   const {prompt,selected}=judgePrompt([],'TR',false,profiles);
   assert.ok(Buffer.byteLength(prompt)<=11000);
   assert.equal(new Set(selected.map(r=>r.index)).size,20);
-  assert.ok(selected.every(r=>r.reviewOnly && r.facts.length));
+  assert.ok(selected.every(r=>!r.brief && r.facts.length));
 });
 
 test('large mixed inputs keep scoring and commercial indices separate within the byte cap',()=>{
@@ -84,6 +84,6 @@ test('large mixed inputs keep scoring and commercial indices separate within the
   const {prompt,selected}=judgePrompt(items,'TR',false,profiles);
   assert.ok(Buffer.byteLength(prompt)<=11000);
   assert.equal(selected.length,20);
-  assert.ok(selected.slice(6).every(r=>r.reviewOnly));
-  assert.equal(commercialResults(profiles,selected,[],items).length,selected.filter(r=>r.reviewOnly).length);
+  assert.ok(selected.slice(6).every(r=>!r.brief));
+  assert.equal(commercialResults(profiles,selected,[],items).length,selected.length);
 });

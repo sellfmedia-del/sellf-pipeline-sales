@@ -136,24 +136,30 @@ export function sampleAudit(io) {
     const text=await page(url)+(domain==='lumavale.example'?' with 60 employees':'');
     if (!audit || !url.endsWith('/')) return {text};
     const html='<html><head><title>'+text+'</title></head><body>Shop now '+
-      (domain==='lumavale.example'?'Save 15% on your first order. Visit our network with 40 stores. '+
+      (domain==='lumavale.example'?'Seeking a digital agency. Visit our network with 40 stores. '+
         'Checkout is temporarily unavailable.':'')+'</body></html>';
     return {text,store:siteSnapshot(html,url,domain)};
   };
-  io.search=async q=>(await search(q)).filter(r=>!r.title.includes('LumaVale'));
+  io.search=async q=>(await search(q)).filter(r=>!r.title.includes('LumaVale')).map(r=>
+    r.title.includes('TeraSlate')?{...r,title:'TeraSlate seeks a marketing agency',content:'TeraSlate seeks a marketing agency for a rollout with 40 stores.'}:
+      {...r,title:'NoraBrook is hiring a Head of Ecommerce',content:'NoraBrook is hiring a Head of Ecommerce to lead digital marketing.'});
   io.judge=async prompt=>{
     const data=JSON.parse(prompt.split('\n').at(-1));
     const samples=await judge();
-    return data.map(({index,company,campaign})=>{
+    return data.map(({index,company,campaign,facts})=>{
       const sample=samples.find(s=>s.fact.startsWith(company+' '));
-      if (!campaign) return {...sample,index};
-      return {...sample,index,scale:'with 60 employees',capacity:'60 çalışan. Bütçe bilinmiyor.',fact:'Save 15% on your first order',
-        signal:'İlk sipariş kampanyası sırasında ödeme adımı için kesinti uyarısı var.',
-        need:'Kampanyadan gelen ziyaretçilerin sipariş akışı kontrol edilmeli.',
+      if (company==='NoraBrook') return {index,basis:[0],opportunity:78,intent:18,service:'Büyüme',
+        why:'E-ticaret için yeni lider aranıyor.',timing:'İlan güncel, ekibin yapısı değişebilir.',risk:'Dış hizmet arayışı doğrulanmadı.'};
+      if (!campaign) return {...sample,index,opportunity:86,intent:85,basis:[0],service:'Performans',
+        fact:'TeraSlate seeks a marketing agency',signal:'Yeni satış kanalı için ajans arıyor.'};
+      return {...sample,index,opportunity:92,intent:91,basis:[facts.findIndex(f=>f.includes('Ajans arayışı'))],service:'Dönüşüm',
+        scale:'with 60 employees',capacity:'60 çalışan. Bütçe bilinmiyor.',fact:'Seeking a digital agency',
+        signal:'Marka dijital ajans arıyor, ödeme adımında kesinti bildiriyor.',
+        need:'Mağazaya gelen ziyaretçilerin sipariş akışı kontrol edilmeli.',
         why:'Dönüşüm optimizasyonu ve ödeme akışı kontrolü',
-        timing:'Kampanya sayfasında kesinti uyarısı hâlâ görünüyor.',
-        risk:'Kesinti geçici olabilir. Dış hizmet talebi doğrulanmadı.',
-        approach:'Kampanya trafiğinin ödeme adımına ulaşmasını birlikte ölçelim.'};
+        timing:'Mağazada kesinti uyarısı hâlâ görünüyor.',
+        risk:'Kesinti geçici olabilir. Bütçe bilinmiyor.',
+        approach:'Site trafiğinin ödeme adımına ulaşmasını birlikte ölçelim.'};
     });
   };
 }
@@ -185,12 +191,13 @@ export function sampleService(io) {
     const rows=JSON.parse(prompt.split('\n').at(-1));
     const verdicts=await judge(prompt);
     return rows.map((r,i)=>{
-      if (!r.reviewOnly) return verdicts[i];
-      if (r.company==='CedarCove') return {index:r.index,basis:0,service:'SEO',
+      if (!extra.some(t=>t.company===r.company)) return verdicts[i];
+      if (r.company==='CedarCove') return {index:r.index,opportunity:35,intent:0,basis:[0],service:'SEO',
         why:'Ürün aramalarda görünmeyebilir.',timing:'Ürün hâlâ katalogda listeleniyor.',risk:'İndeksleme bilinçli kapatılmış olabilir.'};
-      if (r.company==='WillowStone') return {index:r.index,basis:0,service:'CRM',
+      if (r.company==='WillowStone') return {index:r.index,opportunity:46,intent:8,basis:[0],service:'CRM',
         why:'Tekrar sipariş akışı test edilebilir.',timing:'Abonelik teklifi mağazada görünür durumda.',risk:'Aboneliğe geçiş oranı bilinmiyor.'};
-      return {index:r.index,pass:'Güncel ticari gerekçe bulunamadı.'};
+      return {index:r.index,basis:[],opportunity:10,intent:0,service:'Belirsiz',why:'Yalnızca mağaza doğrulandı.',
+        timing:'Güncel bir değişim bulunamadı.',risk:'Dış hizmet ihtiyacı belirsiz.'};
     });
   };
 }

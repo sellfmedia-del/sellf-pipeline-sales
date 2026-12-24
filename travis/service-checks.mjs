@@ -73,17 +73,28 @@ export function serviceQueries(country,ranked,audits) {
     t.origin?.ad?'performance marketing':audits.get(t.domain)?.campaign?'CRM':'ecommerce';
   const primary=service(ranked[0]);
   const term=tr?({'performance marketing':'performans pazarlama',ecommerce:'e-ticaret'}[primary]||primary):primary;
-  const tails=[tr?'yeni mağaza OR lansman OR yatırım OR pazarlama':'launch OR expansion OR CMO OR marketing',
+  const detailed=[tr?'yeni mağaza OR lansman OR yatırım OR pazarlama':'launch OR expansion OR CMO OR marketing',
     term+(tr?' ajans OR iş ilanı OR CRM':' agency OR hiring OR CRM')];
-  const groups=[[],[]];
-  for(const [i,t] of ranked.entries()){
-    const name='"'+t.company.replace(/["\\]/g,' ')+'"';
-    const preferred=i%2===0?1:0;
-    for(const j of [preferred,1-preferred]){
-      const next=[...groups[j],name];
-      if(next.join(' OR ').length+market.length+tails[j].length+4>200)continue;
-      groups[j]=next;break;
+  // If a whole name would be dropped, use a shorter topic on each of
+  // the same two requests. Never split a brand or omit the target market.
+  const compact=[tr?'lansman OR yatırım OR atama':'launch OR expansion OR CMO',
+    term+(tr?' ajans OR ilan':' agency OR hiring')];
+  function pack(tails) {
+    const groups=[[],[]];
+    for(const [i,t] of ranked.entries()){
+      const name='"'+t.company.replace(/["\\]/g,' ')+'"';
+      const preferred=i%2===0?1:0;
+      for(const j of [preferred,1-preferred]){
+        const next=[...groups[j],name];
+        if(next.join(' OR ').length+market.length+tails[j].length+4>200)continue;
+        groups[j]=next;break;
+      }
     }
+    return {count:groups[0].length+groups[1].length,
+      pair:groups.map((g,j)=>'('+(g.length?g:[groups[1][0]]).join(' OR ')+') '+market+' '+tails[j])};
   }
-  return groups.map((g,j)=>'('+(g.length?g:[groups[1][0]]).join(' OR ')+') '+market+' '+tails[j]);
+  const original=pack(detailed);
+  if (original.count===ranked.length) return original.pair;
+  const shorter=pack(compact);
+  return shorter.count>original.count?shorter.pair:original.pair;
 }

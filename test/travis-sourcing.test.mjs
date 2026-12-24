@@ -120,7 +120,7 @@ test('new discovery with no usable source never dispatches model review or conta
   assert.equal(result.warnings.length,2);
 });
 
-test('real ads alone are insufficient, verified issues and exact evidence can reach pending review',async()=>{
+test('ads and issues can reach monitoring but never prove an outside services request',async()=>{
   for(const variant of ['only','issue','wrongDomain','wrongQuote','foreign','large','lowNeed']){
     let judged=0;
     const {result,view}=await simulate('US',io=>{
@@ -137,20 +137,23 @@ test('real ads alone are insufficient, verified issues and exact evidence can re
         judged++;
         assert.equal(prompt.includes(title),variant!=='wrongDomain');
         const answer=(await judge())[0];
-        return [{...answer,fact:variant==='wrongQuote'?'Invented campaign name':title,scale:'with 60 employees',
+        return [{...answer,opportunity:variant==='lowNeed'?34:85,intent:89,service:'Dönüşüm',
+          basis:variant==='only'||variant==='wrongDomain'?[0]:variant==='wrongQuote'?[0,6]:[0,1],fact:variant==='wrongQuote'?'Invented campaign name':title,scale:'with 60 employees',
           geography:variant==='foreign'?'Canadian company':'American company',
           points:variant==='lowNeed'?[29,12,20,15,10]:answer.points}];
       };
     });
     assert.ok(result.kurus<=1000);
     if (variant==='issue'){
-      assert.equal(view.leads[0].review_status,'pending');
-      assert.ok(view.evidence.some(e=>e.fact.includes(title)&&e.url===url));
+      assert.equal(result.watch[0].company,company);
+      assert.equal(view.leads.length+result.matches,0);
+      assert.ok(result.commercial[0].proofs.some(e=>e.fact.includes(title)&&e.url===url));
       assert.equal(result.discovery.adReviews,1);
       assert.equal(result.origins[0].size,'target');
     }else{
       assert.equal(result.matches,0,variant);assert.equal(result.total_added,0,variant);
-      assert.equal(judged,variant==='large'?0:['wrongQuote','foreign'].includes(variant)?2:1,variant);
+      assert.equal(judged,variant==='large'?0:1,variant);
+      assert.equal(result.watch.length,0,variant);
     }
   }
 });
@@ -159,7 +162,7 @@ test('discovery reuses fresh evidence while preserving the source link and grade
   const {result,view}=await simulate('UK',io=>{
     sampleAudit(io);
     io.directory=async()=>sampleDirectory([]);
-    const news={title:'TeraSlate is launching a new retail channel',content:'TeraSlate is launching a new retail channel with 40 stores.',
+    const news={title:'TeraSlate seeks a marketing agency',content:'TeraSlate seeks a marketing agency for a rollout with 40 stores.',
       published_date:date,url:'https://retail.example/event',source_type:'tavily'};
     io.seedSearch=async()=>[news,{...news,url:news.url+'?utm_source=duplicate'}];
     io.detail=async()=>[];
