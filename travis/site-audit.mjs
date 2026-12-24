@@ -28,7 +28,7 @@ const block = /(?:expired|no longer|ended|not (?:valid|seeking|looking)|excluded
 const expansion = /\b(?:now shipping to|now delivering to|now available (?:at|in)|new stores? (?:opening|now open) in)\s+[\p{L}][\p{L} .&'-]{2,45}|artık .{3,32}(?:teslimat|gönderim|mağazalarında)|yeni mağazamız.{2,40}açıldı/iu;
 const brief = /\b(?:seeking|looking for|inviting proposals from) (?:a |an )?(?:digital|marketing|advertising|creative|performance marketing|seo|media) (?:agency|partner)\b|(?:dijital|reklam|performans|pazarlama) ajansı arıyoruz/iu;
 function trigger(text) {
-  if (block.test(text)) return '';
+  if (stalePromotion(text)) return '';
   if (brief.test(text)) return 'Ajans arayışı';
   if (expansion.test(text) && !/now available (?:at|in) (?:a |our |all |the |more |select |multiple |new |different |several |various |sizes?|shades?|colou?rs?|stock|store|limited |[a-z]+ sizes?)/i.test(text)) return 'Satış kanalı';
   return offer.test(text) && discount.test(text) ? 'Müşteri kazanımı' : '';
@@ -38,7 +38,32 @@ const scale = /\b(?:[1-9]\d{1,4}|[1-9]\d{0,2}[,.]\d{3})\+?\s+(?:(?:retail|physic
 const checkout = /\b(?:checkout is (?:currently |temporarily )?(?:unavailable|disabled)|we (?:cannot|are unable to) (?:currently )?accept (?:online )?(?:orders|payments))\b|(?:şu anda|geçici olarak) (?:ödeme|sipariş) alamıyoruz/iu;
 
 // Commercial context only. These phrases must not become audit failures or buying signals.
-const business = /\b(?:subscribe (?:and|&) save|monthly subscription|rewards program(?:me)?|loyalty program(?:me)?|refer a friend|corporate gift(?:ing|s)|wholesale (?:orders|inquiries|partners)|free shipping (?:on|over)|build (?:a|your) bundle)\b|abonelik|sadakat programı|kurumsal hediye|toptan satış|üzeri ücretsiz kargo/iu;
+const business = [
+  /\b(?:subscribe (?:and|&) save|monthly subscription|subscribe (?:for|to) (?:monthly|regular) deliveries|auto[- ]?ship)\b|abonelik/iu,
+  /\b(?:rewards program(?:me)?|loyalty program(?:me)?|refer a friend|earn points)\b|sadakat programı|arkadaşını davet/iu,
+  /\b(?:corporate gift(?:ing|s)|wholesale (?:orders|inquiries|partners)|become a (?:retailer|stockist|dealer))\b|kurumsal hediye|toptan satış|bayi başvurusu/iu,
+  /\b(?:build (?:a|your) bundle|bundle (?:and|&) save|buy [1-9] get [1-9])\b|paket indirimi/iu
+];
+const ancillary=/(?:^|[\s_/-])(?:e[- ]?)?gift[-_ ]?(?:cards?|certificates?|vouchers?)\b|hediye[-_ ]?(?:kart|çeki)|(?:^|[-_/ ])(?:archived?|old|discontinued|shipping-protection|warranty)(?:$|[-_/ ])/iu;
+const seasons=[
+  [/mother[’']?s day|anneler günü/iu,[2,3,4,5]],
+  [/father[’']?s day|babalar günü/iu,[5,6]],
+  [/valentine[’']?s day|sevgililer günü/iu,[1,2]],
+  [/black friday|cyber monday|efsane kasım/iu,[10,11,12]],
+  [/halloween/iu,[9,10]],
+  [/christmas|year[- ]end|yılbaşı/iu,[11,12,1]]
+];
+
+// A retrieval date is never a campaign start date. Exclude inconsistent
+// seasonal banners and expired copy, even if the storefront still serves it.
+export function stalePromotion(text,now=new Date()) {
+  if (!text) return false;
+  if (block.test(text) || seasons.some(([re,months])=>re.test(text) && !months.includes(now.getUTCMonth()+1))) return true;
+  const end=text.match(/(?:ends?|valid (?:through|until)|expires?|until)\s+(?:on\s+)?(20\d\d-\d\d-\d\d|[a-z]{3,9} \d{1,2},? 20\d\d|\d{1,2} [a-z]{3,9} 20\d\d)/i);
+  if (end && Date.parse(end[1]+' UTC')<Date.parse(now.toISOString().slice(0,10))) return true;
+  const year=text.match(/(?:sale|campaign|friday|monday|christmas|day)\s+(20\d\d)|(20\d\d)\s+(?:sale|campaign|black friday|christmas|mother[’']?s day)/iu);
+  return !!year && Number(year[1] || year[2])!==now.getUTCFullYear();
+}
 
 function snippet(text, pattern, padding=45) {
   const m = text.match(pattern);
@@ -75,6 +100,7 @@ export function siteSnapshot(html,base,domain) {
     const link = pageLink(attr(tag,'href'),url,domain);
     if (!link || link===url.href) continue;
     const path = new URL(link).pathname;
+    if (ancillary.test(path)) continue;
     const group = product.test(path) ? links.product : category.test(path) ? links.category : null;
     if (group && group.length<4 && !group.includes(link)) group.push(link);
     if (links.product.length===4 && links.category.length===4) break;
@@ -89,14 +115,21 @@ export function siteSnapshot(html,base,domain) {
   if (/\bAW-\d{5,}\b/.test(markup)) tags.push('Google Ads');
   if (/googletagmanager\.com\/gtm\.js|\bGTM-[A-Z0-9]{4,}\b/.test(markup)) tags.push('Google Tag Manager');
   if (/gtag\s*\(\s*['"]config['"]\s*,\s*['"]G-[0-9A-Z]+/.test(markup)) tags.push('GA4');
-  const promotion = [brief,expansion,offer].map(pattern=>snippet(text,pattern)).find(trigger) || '';
+  const promotion = [brief,expansion,offer].map(pattern=>snippet(text,pattern,72)).find(trigger) || '';
+  const context=business.map(pattern=>snippet(text,pattern,44)).filter(s=>s && !stalePromotion(s));
+  const h1=tagged(document,'h1');
+  // Only couple a displayed price to a product if it immediately follows
+  // the heading. Shipping thresholds and sitewide banners are not prices.
+  const at=h1?text.indexOf(h1):-1;
+  const price=at<0?'':text.slice(at+h1.length,at+h1.length+55).match(
+    /^\s*(?:(?:regular |sale )?price[: ]+)?(?:[$€£₺]\s?\d[\d,.]*|\d[\d,.]*\s?(?:USD|GBP|TRY|TL)\b)/i)?.[0].trim();
   const language = attr(document.match(/<html\b[^>]*>/i)?.[0] || '','lang').toLowerCase().split('-')[0];
   const locale = url.pathname.match(/^\/(tr|en)(?:-[a-z]{2})?\//i)?.[1]?.toLowerCase();
   return {
-    url:url.href, links, promo, tags, title:tagged(document,'title'), h1:tagged(document,'h1'),
+    url:url.href, links, promo, tags, title:tagged(document,'title'), h1, price,
     noindex:robots, homeCanonical:!!declared && new URL(declared).pathname==='/' && url.pathname!=='/',
     langConflict:locale && ['tr','en'].includes(language) && locale!==language ? locale+' / '+language : '',
-    campaign:promotion, business:snippet(text,business,32),
+    campaign:promotion, context,
     scale:snippet(text,scale,35), sales:sales.test(text), checkout:snippet(text,checkout,28)
   };
 }
@@ -139,7 +172,8 @@ export async function auditBrand(target, io) {
     await read('product',[...pages.values()].flatMap(p=>p.links.product));
   }
   const list=[...pages.values()];
-  const catalogue=list.filter(p=>p.kind!=='home' && p.kind!=='promo' && p.h1 && (p.sales || p.links.product.length));
+  const catalogue=list.filter(p=>p.kind!=='home' && p.kind!=='promo' && p.h1 && !ancillary.test(p.h1) &&
+    !stalePromotion(p.h1) && (p.sales || p.links.product.length));
   const proof = (p,fact)=>({url:p.url,fact});
   for (const p of list) {
     if (p.checkout && p.sales) add('Sipariş engeli',[proof(p,p.checkout)],true);
@@ -165,11 +199,17 @@ export async function auditBrand(target, io) {
   issues.sort((a,b)=>Number(b.strong)-Number(a.strong));
   const context=[];
   for (const page of list) {
-    if (page.business && !context.some(p=>p.fact===page.business)) context.push(proof(page,page.business));
+    for (const fact of page.context || [page.business]) {
+      if (fact && !stalePromotion(fact) && !context.some(p=>key(p.fact)===key(fact))) context.push(proof(page,fact));
+    }
   }
-  const product=catalogue.find(p=>p.kind==='product') || catalogue[0] || list[0];
+  const products=[];
+  for (const page of catalogue.filter(p=>p.kind==='product')) {
+    if (!products.some(p=>key(p.fact)===key(page.h1))) products.push({...proof(page,page.h1),price:page.price});
+  }
+  const collection=catalogue.find(p=>p.kind==='category');
   return {observedAt, pages:list.length, unavailable, tags, issues,
-    context:context.slice(0,2), product:product && proof(product,product.h1 || product.title),
+    context:context.slice(0,2), products:products.slice(0,2), collection:collection && proof(collection,collection.h1),
     campaign:drive ? {...proof(drive,drive.campaign),kind:trigger(drive.campaign)} : null, scale:size ? proof(size,size.scale) : background ? {url:target.siteUrl,fact:background} : undefined};
 }
 

@@ -1,3 +1,4 @@
+import { usEvidence } from './market.mjs';
 import { canonical, domainOf, fresh, key, plain, potential, trim } from './quality.mjs';
 import { excludedBuyer, signalRank } from './signals.mjs';
 
@@ -49,16 +50,18 @@ export function uniqueBrands(picks, known, recent, skip, limit=14) {
   return pool;
 }
 
-export async function inspect(io,url,domain,audit=false) {
+export async function inspect(io,url,domain,audit=false,company) {
   try {
-    const page = io.inspect ? await io.inspect(url,domain,audit) : { text: await io.page(url,4200) };
-    return { url:page.url || url, text:trim(plain(page.text),4200), links:page.links || [], date:page.date, role:page.role, store:page.store };
+    const page = io.inspect ? await io.inspect(url,domain,audit,!!company) : { text: await io.page(url,4200) };
+    const originProof=company && usEvidence(company,domain,page.url || url,plain(page.identityText || page.text));
+    return { originProof, url:page.url || url, text:trim(plain(page.text),4200), links:page.links || [], date:page.date, role:page.role, store:page.store };
   } catch { return {url,text:'',links:[]}; }
 }
 
 export async function verifyBrand(item, io, country, market) {
   const {company, domain} = item, base = 'https://'+domain;
-  const home = await inspect(io,base+'/',domain,true);
+  const buyer=country==='US'?company:undefined;
+  const home = await inspect(io,base+'/',domain,true,buyer);
   const pages = [home];
   // A homepage's first article may be a blog teaser. The same page's sales
   // action and first-party product links together also establish commerce.
@@ -66,19 +69,21 @@ export async function verifyBrand(item, io, country, market) {
     (commerce.test(p.text) || (p.store?.sales && p.store?.links?.product?.length)) &&
     (key(domain.split('.')[0]).includes(key(company)) || names(p.text.slice(0,240),company) ||
       words(p.text).split(words(company)).length>2);
-  if (!eligible(home) || !market.test(home.text)) {
-    const about = home.links.find(l=>/about|our-story|hakkimizda|biz-kimiz/i.test(l));
+  if (!eligible(home) || (buyer?!home.originProof:!market.test(home.text))) {
+    const about = home.links.filter(l=>/about|our-story|hakkimizda|biz-kimiz/i.test(l));
     const paths = country==='TR'?['/hakkimizda','/about']:['/about','/about-us'];
-    const urls = [...new Set([about,...paths.map(p=>base+p)].filter(Boolean))].slice(0,2);
-    pages.push(...await Promise.all(urls.map(url=>inspect(io,url,domain))));
+    const urls = [...new Set([...about,...paths.map(p=>base+p)].filter(Boolean))].slice(0,2);
+    pages.push(...await Promise.all(urls.map(url=>inspect(io,url,domain,false,buyer))));
   }
   if (pages.some(p=>excludedBuyer(company,domain,p.text) || vendor.test(p.text)))
     return {reason:'Özel sektör alıcı markası değil'};
   if (!pages.some(eligible)) return {reason: !pages.some(p=>p.text) ? 'Resmî sayfalara erişilemedi' :
     pages.some(p=>names(p.text,company)) ? 'Ürün veya satış kanalı doğrulanamadı' : 'Marka adı resmî sayfalarda doğrulanamadı'};
-  const site = pages.find(p=>names(p.text,company) && market.test(p.text)) || pages.find(eligible);
+  const originProof=pages.find(p=>p.originProof)?.originProof;
+  const site = pages.find(p=>p.originProof && names(p.text,company)) ||
+    pages.find(p=>names(p.text,company) && market.test(p.text)) || pages.find(eligible);
   const team=pages.find(p=>names(p.text,company) && /\d[\d,.+–-]*\s+(?:employees|team members|çalışan|personel|kişilik ekip)/iu.test(p.text));
-  return {...item,site:site.text,siteUrl:site.url,links:home.links,store:home.store,
+  return {...item,originProof,site:site.text,siteUrl:site.url,links:home.links,store:home.store,
     teamPage:team?.url,teamText:team?.text};
 }
 
@@ -127,6 +132,9 @@ export function evidenceFor(target,rows) {
     const text = row.title+' '+row.content;
     const at = words(text).indexOf(words(target.company));
     if (at<0 || !potential({title:text.slice(Math.max(0,at-120),at+250)})) continue;
+    // A rival named only in a list is not the subject of the headline.
+    const namedInTitle=names(row.title,target.company);
+    if (!namedInTitle && /\b(?:competitors?|peers|rivals?|alternatives to|competes with|compared to|similar to)\b|rakipleri/iu.test(text.slice(Math.max(0,at-125),at))) continue;
     if (!names(row.title,target.company) && at>row.title.length+180) continue;
     if (key(target.company).length<=3 && !names(row.title,target.company) &&
         domainOf(new URL(row.url).hostname)!==target.domain) continue;

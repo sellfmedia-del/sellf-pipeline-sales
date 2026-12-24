@@ -1,4 +1,5 @@
-import { originClaim } from './origin.cjs';
+import { stalePromotion } from './site-audit.mjs';
+import { usEvidence } from './market.mjs';
 import { excludedBuyer, signals } from './signals.mjs';
 import { canonical, fresh, key, territory, trim } from './quality.mjs';
 
@@ -48,20 +49,26 @@ export function profileFor(target,audit,event,country,related) {
     const issue=audit.issues.find(relevantIssue), proof=issue?.proof.at(-1);
     // Deliberate exclusions (legacy SKUs, gift cards) are especially poor SEO pitches.
     if (proof) add(issue.kind,proof,null,false,'issue');
-    if (audit.campaign) add(audit.campaign.kind,audit.campaign,null,false,
+    if (audit.campaign && !stalePromotion(audit.campaign.fact)) add(audit.campaign.kind,audit.campaign,null,false,
       audit.campaign.kind==='Ajans arayışı' && request(audit.campaign.fact)?'brief':'offer');
-    for (const p of audit.context || []) add('Satış modeli',p,null,false,/free shipping|ücretsiz kargo/iu.test(p.fact) || closed.test(p.fact)?undefined:'model');
-    add('Ürün',audit.product);
+    for (const p of audit.context || []) {
+      if (!stalePromotion(p.fact) && !closed.test(p.fact))
+        add('Satış modeli',p,null,false,/free shipping|ücretsiz kargo/iu.test(p.fact)?undefined:'model');
+    }
+    for (const product of audit.products || []) add('Ürün',{url:product.url,
+      fact:[product.fact,product.price].filter(Boolean).join(' · ')});
+    add('Kategori',audit.collection);
     add('Ölçek',audit.scale);
   }
-  if (!facts.length) add('Mağaza',{url:target.siteUrl,fact:target.site});
+  if (!facts.length && target.store?.sales) add('Mağaza',{url:target.store.url,fact:company+' · E-ticaret mağazası'});
   // A directory's country is not evidence of the brand's origin.
   const site=target.site || '';
   const start=site.toLowerCase().indexOf(company.toLowerCase());
   const local=start>=0 ? site.slice(Math.max(0,start-180),start+company.length+270) : site.slice(0,350);
-  const market=!!key(company) && key(local).includes(key(company)) && !excludedBuyer(company,domain,site) &&
-    (country==='US' ? originClaim(local) : !!territory[country]?.test(local));
-  return {company,domain,size,channel:origin?.kind,facts,market,observed:audit?.observedAt?.slice(0,10)};
+  const originProof=country==='US' ? target.originProof || usEvidence(company,domain,target.siteUrl,site) : undefined;
+  const market=!excludedBuyer(company,domain,site) && (country==='US'?!!originProof:
+    !!key(company) && key(local).includes(key(company)) && !!territory[country]?.test(local));
+  return {company,domain,size,channel:origin?.kind,facts,market,originProof,observed:audit?.observedAt?.slice(0,10)};
 }
 
 // Hiring and advertising are not requests to buy outside services.
@@ -90,6 +97,7 @@ const instructions=' For EVERY index give independent integer scores 0-100: oppo
   'Return JSON {"verdicts":[...]} with one verdict per brand, even if weak. Required keys: index, opportunity, intent, basis (array of 0-2 distinct zero-based facts indices), service ('+services.join('|')+'), why, timing, risk. '+
   'Use basis=[] if nothing relevant, cite BOTH indices for paired signals. 70+ opportunity requires a concrete active need: relevant senior hire, agency search, or two complementary observations. 70+ intent requires an explicit procurement request. '+
   'Use why to explain opportunity and risk to explain intent. Give a brand-specific Turkish rationale, timing and missing proof in <=45 chars each. Cite the actual offer, role or product. No placeholders. Ads alone do not prove spend or problems. A job is not an agency request. '+
+  'Ad counts describe creatives only. Never infer spend, scale, investment or continuous activity from counts. The observed date is a snapshot, not a launch or start date. Rewards menus alone do not prove a new initiative. Product and category examples provide context only. '+
   'For brief=true ALSO provide the full qualification fields above. Quote the buyer and active request verbatim for fact. Otherwise omit extra fields. Max 300 tokens per brief, 95 otherwise.';
 
 function order(profiles,items) {
@@ -140,11 +148,29 @@ function enough(proofs) {
   return ['ad+issue','ad+model','ad+offer','ad+event','event+issue','event+model','event+offer','event+support','issue+offer'].includes(types);
 }
 
+// The model never supplies source URLs or ad budgets. Report observation
+// dates as such even when model prose turns them into launch dates.
+const spendClaim=/harcama|harcıyor|yatırım|medya bütçesi|reklam bütçesi|ad spend|media spend|reklam yoğunluğu|reklam sürekliliği|yüksek bütçe|büyük bütçe|yoğun reklam/iu;
+const launchClaim=/lansman|yeni başladı|başlatıldı|devam ediyor|yeni devreye|aktif (?:dönem|kampanya)|yayına alındı|launched|just launched/iu;
+function explain(v,proofs) {
+  const ad=proofs.some(f=>f.signal==='ad');
+  const dated=proofs.some(f=>f.kind==='Gelişme' || f.kind==='İkinci gelişme');
+  const unsupported=text=>(ad && spendClaim.test(text)) || (!dated && launchClaim.test(text)) || stalePromotion(text);
+  const why=unsupported(v.why)?(ad?'Reklam kaydı var. Harcama ve performans bilinmiyor.':
+    'Gözlemden kampanyanın başlangıcı veya süresi çıkarılamaz.'):trim(v.why,120);
+  const timing=!dated && proofs.length?
+    (ad?'Reklam dizininde gözlendi. Kampanya süresi doğrulanmadı.':'Sayfada gözlendi. Başlangıç tarihi bilinmiyor.'):
+    unsupported(v.timing)?'Ticari zamanlama doğrulanamadı.':trim(v.timing,120);
+  const risk=unsupported(v.risk)?(ad?'Reklam sayısı bütçeyi veya sonuçları göstermez.':
+    'Güncel hizmet ihtiyacı ayrıca doğrulanmalı.'):trim(v.risk,120);
+  return {why,timing,risk};
+}
+
 export function commercialResults(profiles,selected,verdicts,items=[]) {
   const ordered=order(profiles,items);
   return selected.map(row=>{
     const p=ordered[row.index];
-    const base={company:p.company,observed:p.observed};
+    const base={company:p.company,observed:p.observed,originProof:p.originProof};
     const answers=verdicts.filter(v=>v?.index===row.index);
     const v=answers.length===1?answers[0]:null;
     const bad={...base,status:'Yanıt doğrulanamadı',reason:'İki ayrı puan, gerekçe veya kaynak referansı eksik ya da geçersiz.'};
@@ -153,16 +179,18 @@ export function commercialResults(profiles,selected,verdicts,items=[]) {
         new Set(v.basis).size!==v.basis.length || !v.basis.every(i=>Number.isInteger(i) && row.facts[i] && p.facts[i])) return bad;
     const proofs=v.basis.map(i=>p.facts[i]);
     const strong=proofs.every(f=>fresh(f.date || p.observed)) && enough(proofs);
-    const reason=!p.market?'Markanın hedef pazar bağlantısı doğrulanamadı.':
-      !strong?'Tek başına yeterli bir gelişme veya birbirini destekleyen iki bulgu yok.':
-      v.service==='Belirsiz'?'Somut hizmet belirlenemedi.':
-      v.opportunity<threshold?'Ticari fırsat puanı izleme eşiğinin altında.':'';
+    const reason=[
+      !p.market && 'Markanın hedef pazar bağlantısı doğrulanamadı.',
+      !strong && 'Ticari kanıt yetersiz.',
+      v.service==='Belirsiz' && 'Somut hizmet belirlenemedi.',
+      v.opportunity<threshold && 'Fırsat puanı 70’in altında.'
+    ].filter(Boolean).join(' ');
     const status=reason?'Yetersiz kanıt':'İzleme';
     const brief=proofs.some(f=>f.signal==='brief');
     const watchReason=!brief?'Dış hizmet alım talebi doğrulanmadı.':
       v.intent<threshold?'Hizmet alım niyeti kart eşiğinin altında.':'Ayrıntılı kart doğrulaması için ek kanıt gerekiyor.';
     return {...base,status,opportunity:v.opportunity,intent:v.intent,service:v.service,
-      why:trim(v.why,120),timing:trim(v.timing,120),risk:trim(v.risk,120),proofs,
+      ...explain(v,proofs),proofs,
       reason:reason || watchReason,url:proofs[0]?.url,
       evaluate:!reason && !!row.brief && v.intent>=threshold && proofs.some(f=>f.signal==='brief' && f.url===items[row.index]?.row.url)};
   });

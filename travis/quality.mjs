@@ -1,4 +1,5 @@
-import { excludedSource, excludedBuyer, signals, signalRank } from './signals.mjs';
+import { hasUSStatement } from './market.mjs';
+import { directoryEntry, eventText, excludedSource, excludedBuyer, signals, signalRank } from './signals.mjs';
 import { originClaim } from './origin.cjs';
 
 import { canonical, domainOf, key, plain, trim } from './source-text.mjs';
@@ -14,8 +15,9 @@ export function fresh(raw) {
 const action = /\b(?:launch(?:es|ed|ing)?|relaunch(?:es|ed)?|expand(?:s|ed|ing)?|expansion|appoint(?:s|ed|ment)?|opens?|opened|opening|enters?|partners with|raises|secures funding|rolls out|lands at|new (?:retail|store|outlet|market|channel|distributor|cmo|ceo)|agency (?:review|search|pitch)|seeks (?:an? )?agency|rfp)\b|yeni (?:mağaza|pazar|ürün|kanal|yatırım)|ajans aray|ihale aç|atandı|yatırım (?:aldı|yaptı)|lansman|genişle|açılış|hizmete aç|ihracata baş|iş birliği imzala/iu;
 const roundup = /^(?:in review|editors.? (?:picks|top reads)|how to|why |what |the year in|this week in|top \d+|nasıl )/iu;
 export function potential(row) {
-  const title = plain(row.title);
-  const body = plain(row.content).replace(/^[^:]{1,45}:\s+/, '');
+  if (directoryEntry(row)) return false;
+  const title = eventText(plain(row.title));
+  const body = eventText(plain(row.content)).replace(/^[^:]{1,45}:\s+/, '');
   return !roundup.test(title) && (signals(row).length > 0 || action.test(title) || action.test(body.slice(0, 320)));
 }
 export function opportunityCount(rows) {
@@ -138,10 +140,14 @@ export function qualify(verdict, item, country, reject = () => null) {
     return reject('Marka adı kaynaklarla eşleşmiyor');
   if (!supported(verdict.fact, source)) return reject('Olay alıntısı haberde doğrulanamadı', true);
   const place = verdict.geography;
-  if (!supported(place, site) && !supported(place, source)) return reject('Ülke alıntısı doğrulanamadı', true);
-  if (country === 'US' ? !originClaim(place) : !territory[country]?.test(place))
+  const origin=country==='US' && item.originProof;
+  const host=origin && canonical(origin.url) && new URL(origin.url).hostname;
+  const quotedOrigin=host && (host===domain || host.endsWith('.'+domain)) &&
+    place===origin.fact && supported(place,origin.fact) && hasUSStatement(origin.fact);
+  if (!quotedOrigin && !supported(place, site) && !supported(place, source)) return reject('Ülke alıntısı doğrulanamadı', true);
+  if (country === 'US' ? !quotedOrigin && !originClaim(place) : !territory[country]?.test(place))
     return reject('Pazar veya ABD menşei kanıtlanamadı', true);
-  const geographicSource = supported(place, site) ? item.siteUrl || 'https://' + domain + '/' : row.url;
+  const geographicSource = quotedOrigin ? origin.url : supported(place, site) ? item.siteUrl || 'https://' + domain + '/' : row.url;
   const fields = ['signal', 'need', 'why', 'timing', 'risk', 'role', 'approach', 'capacity'];
   if (!fields.every((k) => trim(verdict[k], 500).length >= 3)) return reject('Analiz alanları eksik', true);
   const measured = scaleProof(audit,verdict.scale,domain);

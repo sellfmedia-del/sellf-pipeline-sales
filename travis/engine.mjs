@@ -102,12 +102,12 @@ function evidence(item, index, country, retry, size) {
     tags:audit.tags
   } : undefined;
   if (row.source_type==='site_audit') {
-    return {index,company,domain,campaign:row.content,checks,
+    return {index,company,domain,campaign:row.content,checks,originQuote:item.originProof?.fact,
       site:extract(site,company,country,Math.max(180,size-450))};
   }
   const text = trim(row.title + ' ' + row.content, 3400);
   const limit = Math.floor(size * 0.56);
-  const piece = { index, company, domain, date: row.published_date,
+  const piece = { index, company, domain, originQuote:item.originProof?.fact, date: row.published_date,
     adRecord:row.source_type==='ad_library'?row.title:undefined,
     checks, news: text.slice(0, limit), site: extract(site, company, country, size - limit) };
   if (item.related && !retry) {
@@ -167,7 +167,7 @@ export function judgePrompt(items, country, retry = false, profiles) {
     'Separate commercial triggers from buying intent. Never infer demand from expansion alone. No invented spend or procurement. ' +
     (auditing ? 'Checks are sampled HTML observations, not publication dates. Tags never prove spend or absence. For campaign instead of news, fact must quote the commercial trigger (brief, new channel or customer offer with amount). Connect the observed issue to a concrete commercial goal and service. Neither a discount nor a defect proves intent. Reject weak links. No inferred revenue loss. ' : '') +
     (items.some(t=>t.row.source_type==='ad_library')?'For ad records quote the full ad title as fact. Date is the source snapshot. Ads alone never prove agency need, location, scale or spend. Require a related observed issue and credible commercial impact. ':'') +
-    'For news, fact must quote the event. Geography must quote the site or news explicitly proving market (US origin required). Scale must quote literal size evidence or be empty. ' +
+    'For news, fact must quote the event. Geography must quote the site or news explicitly proving market (US origin required). Use originQuote verbatim for US geography if present. Scale must quote literal size evidence or be empty. ' +
     'Score integers: buying intent 0-30, need 0-25, capacity 0-20 (0 if unknown), urgency 0-15, ICP 0-10. confidence high or medium. ' +
     'Write remaining fields in Turkish, <100 chars each: event, hypothesis, specific Sellf service, timing, counterargument, decision maker role, opening pitch, capacity estimate. No contact guesses.\n';
   if (profiles?.length && !retry) {
@@ -206,6 +206,7 @@ export function report(state, usage) {
     researched: usage.researched,
     matched: usage.matched,
     signals: usage.signals,
+    datedSources:usage.datedSources,
     coverage: usage.coverage,
     audits: usage.audits,
     siteOnly: usage.siteOnly,
@@ -267,7 +268,7 @@ async function collect(db, run, io, state, usage, reserve) {
   }
   // A later prospect with first-party evidence can displace an earlier generic shop.
   // Discovery signals order the queue only. They never add qualification points.
-  const weight = t=>Number(market.test(t.site))*4 + Number(!!t.store?.campaign)*2 +
+  const weight = t=>Number(country==='US'?!!t.originProof:market.test(t.site))*4 + Number(!!t.store?.campaign)*2 +
     Number(!!t.origin?.ad)*9 + Math.min(9,signalRank(t.linksFound[0]||{title:''})) +
     (t.size==='target'?5:t.size==='small'?-3:0) +
     Number(!!t.store?.sales) + Number(!!t.store?.scale) + Number(!!t.store?.checkout);
@@ -401,7 +402,7 @@ async function research(db,run,io,state,usage,reserve) {
     else state.warnings.push(pending[i][0] + ' kaynağı kullanılamadı.');
   });
   const selected = selectSources(raw,seen,country);
-  const matched = new Set();
+  const matched = new Map();
   state.items = [];
   if (state.sourced) state.commercial=[];
   for (const target of targets) {
@@ -429,7 +430,10 @@ async function research(db,run,io,state,usage,reserve) {
       }
       continue;
     }
-    for (const event of events) matched.add(event);
+    for (const event of events) {
+      if (!matched.has(event)) matched.set(event,[]);
+      matched.get(event).push(target.company);
+    }
     const item = { ...brand, row:events[0], audit:audit?.issues.length ? audit : undefined };
     linkSignals([item],events.filter(r=>r.url!==brand.siteUrl));
     if (state.sourced) state.commercial.push(profileFor(target,audit,item.row,country,item.related));
@@ -448,7 +452,10 @@ async function research(db,run,io,state,usage,reserve) {
     usage.discovery.adReviews=state.items.filter(t=>t.row.source_type==='ad_library').length;
     usage.siteOnly=state.items.filter(t=>t.row.source_type==='site_audit').length;
   }
-  const rows = [...matched];
+  const rows = [...matched.keys()];
+  if (state.sourced) usage.datedSources=rows.map(row=>({
+    companies:matched.get(row),date:row.published_date,title:row.title,url:row.url
+  }));
   usage.researched = targets.length;
   usage.matched = state.items.length;
   usage.reviewed_urls = state.items.filter(t=>!['site_audit','ad_library'].includes(t.row.source_type)).flatMap(item=>[item.row.url,...(item.related?[item.related.url]:[])]);

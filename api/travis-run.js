@@ -312,7 +312,7 @@ export function brandPage(html,url,domain) {
   const date = jobs.length ? (role && job.datePosted) : meta || (entries.length===1 ? entries[0].datePublished : '');
   return {url:url.href,links:[...links],role,date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
 }
-async function pageText(raw, max = 5600, domain, audit = false, directory = false) {
+async function pageText(raw, max = 5600, domain, audit = false, directory = false, identity = false) {
   let url = await publicUrl(raw);
   let response;
   for (let hop = 0; hop < 3; hop++) {
@@ -352,7 +352,11 @@ async function pageText(raw, max = 5600, domain, audit = false, directory = fals
   if (!domain) return text;
   const title = html.match(/<title\b[^>]*>([^<]{1,220})<\/title>/i)?.[1] || '';
   const store = audit ? (await import('../travis/site-audit.mjs')).siteSnapshot(html,url.href,domain) : undefined;
-  return {store,...brandPage(html,url,domain),text:(title+' '+text).trim().slice(0,max)};
+  // Scan the already downloaded first-party page before the normal article
+  // clipping. Only a verified excerpt survives the brand inspection step.
+  const identityText=identity ? clean(html.replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,' ')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g,' '),100000) : undefined;
+  return {store,identityText,...brandPage(html,url,domain),text:(title+' '+text).trim().slice(0,max)};
 }
 async function sb(path, jwt, options = {}) {
   const table = path.split('?')[0];
@@ -499,7 +503,7 @@ const adapters = {
   seedSearch:queries=>travisSearchPair(queries,true),
   detail:queries=>travisSearchPair(queries),
   page: pageText,
-  inspect: (url,domain,audit)=>pageText(url,4200,domain,audit),
+  inspect: (url,domain,audit,identity)=>pageText(url,4200,domain,audit,false,identity),
   feeds: country => countries[country]({}).feeds(),
   search: async (query, kind) => (await tavily(query, {tavily_credits:0}, kind==='news'?2:0, 30))
     .map(r=>({...r,published_date:r.search_date,source_type:kind==='news'?'tavily':'direct'}))

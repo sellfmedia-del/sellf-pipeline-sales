@@ -14,7 +14,23 @@ const leader = /(?:cmo\b|chief marketing officer|(?:head|director|vp) of (?:grow
 const capital = /\b(?:raises?|raised|secured|closes?|secures?)\b.{0,50}(?:funding|million|series [a-e]|investment|seed|[$£€]\d)|yatırım (?:aldı|turu|yaptı)|fon sağladı/iu;
 const channel = /\b(?:rolls? out|launch\w*|expan(?:d\w*|sion)|opens?|opening|opened|enters?|export\w*|new (?:market|channel|retail|store|distributor)|lands at|wholesale deal)\b|ihracat|lansman|yeni (?:mağaza|pazar|ürün|kanal)|genişle|açılış|satışa (?:çıktı|başla)|yurt dışına açıl/iu;
 
+// Directories and comparison pages describe several companies. Their headings
+// (e.g. "Expansion highlights") are not dated announcements by those companies.
+const profileTitle=/\b(?:company profile|firmographics|competitors? (?:and |& )?(?:alternatives|assessment)|direct peers|expansion highlights)\b|rakip analizi|şirket profili/iu;
+export function directoryEntry(row) {
+  return /\/(?:company-profiles|competitors|company-comparisons)\//i.test(row.url || '') ||
+    profileTitle.test(row.title) || /\b(?:direct peers|competitors and assessment|expansion highlights)\b/i.test((row.content||'').slice(0,320));
+}
+
+// Strip product nomenclature before BOTH signal labelling and the broader
+// potential-event fallback. Keep a genuine retail announcement in the same row.
+const accessory=/\b(?:expansion\s*(?:packs?|sets?|kits?|modules?|boards?|decks?|cards?|boxes?|#?\s*\d+)|(?:board game|game|card|deck|dlc) expansion|expansion for (?:the )?(?:game|board game))\b|genişleme (?:paketi|seti)/giu;
+export function eventText(text) {
+  return (text||'').replace(accessory,' ').replace(/\b(?:store|shop) opening hours|\bopen (?:now|daily|hours|positions?|roles?)\b/giu,' ');
+}
+
 export function excludedSource(row, country) {
+  if (directoryEntry(row)) return true;
   const snippet = row.title + ' ' + row.content;
   const host = new URL(row.url).hostname;
   if (/^(?:in review|this week in|how to|why |top [0-9]+ |investor alert|class action|are .+fair deals)|news and archive$/iu.test(row.title)) return true;
@@ -39,7 +55,8 @@ function near(s, left, right, distance) {
 }
 
 export function signals(row) {
-  const s = (row.title + ' ' + (row.content || '')).replace(/\s+/g, ' ');
+  if (directoryEntry(row)) return [];
+  const s = eventText(row.title + ' ' + (row.content || '')).replace(/\s+/g, ' ');
   const tags = [];
   if (/^(?:in review|this week in|how to|why |top [0-9]+ )/iu.test(row.title)) return tags;
   if (toBuyer.test(s)) tags.push('agency');

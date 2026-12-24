@@ -438,17 +438,33 @@ function showReport(r) {
       box.append(detail);
     }
   }
+  if (r.datedSources?.length) {
+    const detail=make('details','');
+    detail.append(make('summary','','Markalarla eşleşen tarihli kaynaklar ('+r.datedSources.length+')'));
+    for (const row of r.datedSources) {
+      detail.append(make('p','',[row.companies.join(', '),row.date,row.title].join(' · ')));
+      sourceLink(detail,row);
+    }
+    box.append(detail);
+  }
   if (r.commercial?.length && Number.isInteger(r.discovery?.scored)) {
     const detail=make('details','');
     detail.open=true;
     detail.append(make('summary','','Ticari değerlendirme · '+r.discovery.sent+' marka Claude’a iletildi · '+r.watch.length+' izleme'));
     detail.append(make('p','','İzleme için en az 70 fırsat puanı ve doğrulanmış ticari kanıt gerekir. Kart için ayrıca en az 70 hizmet alım niyeti puanı, açık talep, kalite ve karar alıcı kontrolü gerekir.'));
+    const origins=r.commercial.filter(c=>c.originProof);
+    if (origins.length) detail.append(make('p','',origins.length+' markanın ABD kuruluş veya merkez bilgisi resmî kaynaktan doğrulandı.'));
     const rank=c=>c.status.startsWith('Kart')?2:c.status==='İzleme'?1:0;
     for (const c of [...r.commercial].sort((a,b)=>rank(b)-rank(a)||(b.opportunity??-1)-(a.opportunity??-1))) {
       detail.append(make('strong','',[c.company,c.service,c.status].filter(Boolean).join(' · ')));
       if (Number.isInteger(c.intent)) detail.append(make('p','','Ticari fırsat '+c.opportunity+'/100 · Hizmet alım niyeti '+c.intent+'/100'));
+      if (c.originProof) {
+        detail.append(make('p','','ABD bağlantısı · '+c.originProof.fact));
+        sourceLink(detail,c.originProof);
+      }
       for (const f of c.proofs || []) {
-        detail.append(make('p','',[f.kind,f.date || c.observed,f.fact].filter(Boolean).join(' · ')));
+        const when=f.date || (c.observed?'Gözlem '+c.observed:'');
+        detail.append(make('p','',[f.kind,when,f.fact].filter(Boolean).join(' · ')));
         sourceLink(detail,f);
       }
       for (const text of [c.why,c.timing && 'Zamanlama · '+c.timing,c.risk && 'Eksik kanıt veya risk · '+c.risk,c.reason])
