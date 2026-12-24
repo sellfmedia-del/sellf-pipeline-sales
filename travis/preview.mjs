@@ -9,13 +9,13 @@ import { siteSnapshot } from './site-audit.mjs';
 export function sampleDirectory(buyers) {
   return {entries:buyers.map(({company,domain})=>({company,domain,kind:'Shopify',url:'https://stores.example/'+domain}))};
 }
-export async function simulate(country, modify = (_io, _tables) => {}) {
+export async function simulate(country, modify = (_io, _tables) => {}, signalFirst=false) {
   const run = {
     id: 'demo',
     user_id: 'demo',
     status: 'running',
     started_at: new Date().toISOString(),
-    strategy: { version, phase: 0, target_country: country, space_id: 'sample' },
+    strategy: { version, signalFirst, phase: 0, target_country: country, space_id: 'sample' },
     usage: {},
   };
   const tables = {
@@ -202,11 +202,34 @@ export function sampleService(io) {
   };
 }
 
+// Synthetic sources only. Exercise a request, a senior vacancy and an
+// unsupported announcement through the same gates as a new production run.
+export function sampleDemand(io) {
+  sampleAudit(io);
+  const {judge,inspect,page}=io;
+  io.inspect=async(url,domain,audit)=>{
+    if (domain!=='willowstone.example' || !audit) return inspect(url,domain,audit);
+    const text=(await page(url)).replace('undefined','WillowStone')+' Shop now.';
+    return {text,store:siteSnapshot(text,url,domain)};
+  };
+  const titles=['TeraSlate seeks a marketing agency','NoraBrook is hiring a Head of Ecommerce',
+    'WillowStone launches a new collection'];
+  io.seedSearch=async()=>titles.map((title,i)=>({title,url:'https://news.example/demand/'+i,
+    source_type:'tavily',published_date:new Date().toISOString().slice(0,10),
+    content:title+' for a rollout with 40 stores.'}));
+  io.detail=async()=>[];
+  io.screen=async prompt=>JSON.parse(prompt.split('\n').at(-1)).map(({title,source})=>{
+    const company=title.split(' ')[0];
+    return {company,domain:company.toLowerCase()+'.example',source};
+  });
+  io.judge=async prompt=>(await judge(prompt)).map(v=>({...v,basis:v.basis.map(j=>'B'+v.index+'F'+j)}));
+}
+
 export async function preview(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Önizlemede gerçek araştırma kapalı.' });
   if (['TR', 'UK', 'US'].includes(req.query?.sample))
     return res.status(200).json(await simulate(req.query.sample,io=>{
-      sampleService(io);
+      sampleDemand(io);
       // Show a US fallback using synthetic XML only. No network, database or provider calls.
       if (req.query.sample==='US') {
         const date=new Date().toISOString().slice(0,10);
@@ -214,7 +237,7 @@ export async function preview(req, res) {
           new Response('<Cube time="'+date+'"><Cube currency="USD" rate="1.10"/><Cube currency="TRY" rate="55"/></Cube>') :
           new Response('',{status:503})});
       }
-    }));
+    },true));
   const [html, css, js] = await Promise.all([
     readFile(join(process.cwd(), 'travis.html'), 'utf8'),
     readFile(join(process.cwd(), 'travis.css'), 'utf8'),

@@ -1,6 +1,6 @@
 import { usEvidence } from './market.mjs';
 import { canonical, domainOf, fresh, key, plain, potential, trim } from './quality.mjs';
-import { excludedBuyer, signalRank } from './signals.mjs';
+import { excludedBuyer, signalRank, signals } from './signals.mjs';
 
 const markets = {TR:'Türkiye', UK:'United Kingdom', US:'United States'};
 const verticals = ['beauty and personal care', 'apparel and footwear', 'home and furniture',
@@ -70,7 +70,7 @@ export async function verifyBrand(item, io, country, market) {
     (key(domain.split('.')[0]).includes(key(company)) || names(p.text.slice(0,240),company) ||
       words(p.text).split(words(company)).length>2);
   if (!eligible(home) || (buyer?!home.originProof:!market.test(home.text))) {
-    const about = home.links.filter(l=>/about|our-story|hakkimizda|biz-kimiz/i.test(l));
+    const about = home.links.filter(l=>/about|our-story|our-company|our-history|who-we-are|hakkimizda|biz-kimiz/i.test(l));
     const paths = country==='TR'?['/hakkimizda','/about']:['/about','/about-us'];
     const urls = [...new Set([...about,...paths.map(p=>base+p)].filter(Boolean))].slice(0,2);
     pages.push(...await Promise.all(urls.map(url=>inspect(io,url,domain,false,buyer))));
@@ -83,7 +83,8 @@ export async function verifyBrand(item, io, country, market) {
   const site = pages.find(p=>p.originProof && names(p.text,company)) ||
     pages.find(p=>names(p.text,company) && market.test(p.text)) || pages.find(eligible);
   const team=pages.find(p=>names(p.text,company) && /\d[\d,.+–-]*\s+(?:employees|team members|çalışan|personel|kişilik ekip)/iu.test(p.text));
-  return {...item,originProof,site:site.text,siteUrl:site.url,links:home.links,store:home.store,
+  return {...item,originProof,storefront:eligible(home) && /add to cart|shop now|online store|sepete ekle|satın al/i.test(home.text),
+    site:site.text,siteUrl:site.url,links:home.links,store:home.store,
     teamPage:team?.url,teamText:team?.text};
 }
 
@@ -144,4 +145,14 @@ export function evidenceFor(target,rows) {
   return [...result.values()].sort((a,b)=>signalRank(b)-signalRank(a) ||
     Number(names(b.title,target.company))-Number(names(a.title,target.company)) ||
     b.published_date.localeCompare(a.published_date));
+}
+
+export function actionable(row) {
+  const text=row.title+' '+row.content;
+  return signalRank(row)>0 && potential(row) && !indexPage.test(text.slice(0,340)) &&
+    !/no longer accepting|applications closed|position (?:is )?(?:filled|closed)|hiring freeze|not (?:hiring|seeking|looking)|deadline passed|already selected|başvurular sona erdi|ilan kapandı|konkur sonuçlandı/iu.test(text);
+}
+export function demandRank(row) {
+  const tags=signals(row);
+  return (tags.includes('agency')?100:tags.includes('jobs')?50:0)+signalRank(row);
 }

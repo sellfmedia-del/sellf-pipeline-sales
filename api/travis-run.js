@@ -291,7 +291,7 @@ export function brandPage(html,url,domain) {
   for (const match of html.matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']{1,350})["']/gi)) {
     try {
       const link = new URL(match[1],url);
-      if (!sameBrand(link,domain) || !/about|our-story|hakkimizda|biz-kimiz|career|jobs|kariyer|insan-kaynak|press|news|haber|basin|marketing|growth|seo|crm|commerce|pazarlama|ticaret|paid[-_](media|search|social)|acquisition|retention/i.test(link.pathname)) continue;
+      if (!sameBrand(link,domain) || !/about|our-story|our-company|our-history|who-we-are|hakkimizda|biz-kimiz|career|jobs|kariyer|insan-kaynak|press|news|haber|basin|marketing|growth|seo|crm|commerce|pazarlama|ticaret|paid[-_](media|search|social)|acquisition|retention/i.test(link.pathname)) continue;
       link.hash='';
       link.search='';
       if (link.href!==url.href) links.add(link.href);
@@ -478,7 +478,7 @@ export async function startStagedRun(query, jwt, userId, spaceId, countryCode, n
     return { conflict: true };
   if (!run) {
     const created = await query('travis_runs', jwt, { method: 'POST', body: { user_id: userId,
-      status: 'running', strategy: { target_country: countryCode, space_id: spaceId, phase: 0, version } } });
+      status: 'running', strategy: { target_country: countryCode, space_id: spaceId, phase: 0, version, signalFirst: true } } });
     run = created[0];
   }
   return { run };
@@ -500,7 +500,7 @@ const adapters = {
     const {publicSources}=await import('../travis/directories.mjs');
     return publicSources(country,focus,url=>pageText(url,0,new URL(url).hostname,false,true),turn);
   },
-  seedSearch:queries=>travisSearchPair(queries,true),
+  seedSearch:queries=>travisSearchPair(queries),
   detail:queries=>travisSearchPair(queries),
   page: pageText,
   inspect: (url,domain,audit,identity)=>pageText(url,4200,domain,audit,false,identity),

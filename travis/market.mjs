@@ -28,7 +28,7 @@ export function usEvidence(company,domain,url,source) {
   const text=trim(source,100000);
   const name=company.toLowerCase();
   const firstParty=key(text.slice(0,4200)).includes(key(company));
-  const about=/\/(?:about(?:-us)?|our-story)(?:\/|$)/i.test(new URL(href).pathname);
+  const about=/\/(?:about(?:-us)?|our-story|our-history|our-company|who-we-are)(?:\/|$)/i.test(new URL(href).pathname);
   for (const match of text.matchAll(location)) {
     const pos=match.index;
     const left=text.slice(Math.max(0,pos-105),pos);

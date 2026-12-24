@@ -368,7 +368,7 @@ $('travis-run').onclick = async () => {
       if (!response.ok) throw Error(data.error||'Araştırma tamamlanamadı');
       return data;
     };
-    const steps=['Hedef marka seçimi ve doğrulama','Site denetimi ve ihtiyaç araştırması','Fırsat puanlama','Karar alıcı doğrulama'];
+    const steps=['Ticari sinyal arama ve marka doğrulama','Site denetimi ve ihtiyaç araştırması','Fırsat puanlama','Karar alıcı doğrulama'];
     let result=await call({action:'start'});
     while (!result.completed) {
       state(steps[result.phase]+' · '+(result.phase+1)+'/4');
@@ -410,19 +410,24 @@ function showReport(r) {
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
-  const labels={news:r.discovery?'Marka keşfi':'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude',recheck:'Ek kanıt kontrolü'};
+  const labels={news:r.discovery?.signalFirst?'Talep ve ilan araması':r.discovery?'Marka keşfi':'Haber',direct:'Ek arama',linkedin:'LinkedIn',gemini:'Gemini',claude:'Claude',recheck:'Ek kanıt kontrolü'};
   line(Object.entries(r.reserved).map(([k,v])=>labels[k]+' '+money(v)).join(' · '));
   if (r.per_lead) line('Kart başına en fazla '+money(r.per_lead));
   for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source==='ad_library'?'Reklam ve site denetimi':source)+' · '+n+' kart');
   if (Number.isInteger(r.researched)) {
     line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
-    line(r.signals+' güncel gelişme · '+(Number.isInteger(r.discovery?.scored)?
-      r.discovery.scored+' / '+r.researched+' marka iki ayrı puan aldı':r.matched+' marka intent puanlamasına uygun'));
+    line(r.signals+' güncel gelişme · '+(r.discovery?.signalFirst && !r.discovery.sent ? 'Claude çağrılmadı' : Number.isInteger(r.discovery?.scored)?
+      r.discovery.scored+' / '+(r.discovery.sent??r.researched)+' marka iki ayrı puan aldı':r.matched+' marka intent puanlamasına uygun'));
   } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
   if (r.discovery) {
     const d=r.discovery;
+    if (d.signalFirst) {
+      line(d.sources+' kaynak kaydı · '+d.triggers+' güncel sinyal · '+d.market+' marka için pazar doğrulandı');
+      line((d.eligible||0)+' marka ticari kanıt kontrolünü geçti · '+d.sent+' marka Claude’a gönderildi');
+    } else {
     line(d.directories+' dizin kaydı · '+d.sources+' sektör ve arama kaynağı · '+d.ads+' tarihli reklam kaydı');
     line((d.selectedAds||0)+' reklam veren araştırıldı · '+(d.adReviews||0)+' marka reklam ve site bulgusuyla değerlendirmeye geçti');
+    }
     if (Number.isInteger(d.backups)) line(d.backups+' yedek marka araştırıldı · '+d.remaining+' yedek bekliyor');
     if (d.searchPool) line('Ek arama sorgularında adı geçen marka sayısı '+(d.named||0)+' / '+d.searchPool);
     if (r.origins?.length) {

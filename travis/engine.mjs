@@ -1,4 +1,4 @@
-import { purchaseProof, currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
+import { reviewable, purchaseProof, currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
 import { appendChecks, checkResults, serviceQueries } from './service-checks.mjs';
 import { ledger } from './budget.mjs';
 import { auditBrand, auditSummary, liveEvidence } from './site-audit.mjs';
@@ -19,8 +19,8 @@ import {
   territory,
 } from './quality.mjs';
 import { coverage, signals, signalRank, excludedBuyer } from './signals.mjs';
-import { employeeBand, sourcePool } from './sourcing.mjs';
-import { verifyBrand, officialRows, evidenceFor, queries } from './brands.mjs';
+import { demandPool, employeeBand, sourcePool } from './sourcing.mjs';
+import { actionable, demandRank, verifyBrand, officialRows, evidenceFor, queries } from './brands.mjs';
 
 const iso = () => new Date().toISOString();
 export const version = 'travis-10-v1';
@@ -242,12 +242,14 @@ async function collect(db, run, io, state, usage, reserve) {
     raw.push(...retry);
   }
   Object.assign(usage,{decisions:[],qualified:0,researched:0,matched:0,signals:0});
-  const {pool,events}=await sourcePool(io,country,history,prior,raw,known,usage,state,reserve,
-    (item,reason)=>record(usage,item,'Hedef kitle',reason));
+  const discover=state.signalFirst?demandPool:sourcePool;
+  const {pool,events}=await discover(io,country,history,prior,raw,known,usage,state,reserve,
+    (item,reason)=>record(usage,item,'Hedef kitle',reason),seen);
   usage.shortlisted = pool.length;
   const market = territory[country] || /founded in|headquartered|American (brand|company)|US-based/i;
   // Two bounded batches leave time for redirects, market evidence and the checkpoint.
   const verified = [];
+  let sites=0;
   const width=io.seedSearch?10:7;
   for (let n=0; n<pool.length; n+=width) {
     const batch = pool.slice(n,n+width);
@@ -259,16 +261,23 @@ async function collect(db, run, io, state, usage, reserve) {
         delete target.teamText;
         target.linksFound=evidenceFor(target,events).filter(r=>!seen.has(r.url));
         if (target.size==='large') record(usage,target,'Hedef kitle','Resmî sitede 250 üzeri çalışan bilgisi');
-        else if (io.seedSearch && !target.store?.sales && !target.store?.links?.product.length &&
+        else if (io.seedSearch && !target.storefront && !target.store?.sales && !target.store?.links?.product?.length &&
           !/add to cart|shop now|online store|sepete ekle|satın al/i.test(target.site))
           record(usage,target,'Hedef kitle','Doğrudan e-ticaret kanalı doğrulanamadı');
-        else verified.push(target);
+        else {
+          sites++;
+          if (state.signalFirst && !target.linksFound.length)
+            record(usage,target,'Sinyal','Markaya ait güncel gelişme doğrulanamadı');
+          else if (state.signalFirst && !profileFor(target,null,null,country).market)
+            record(usage,target,'Pazar',country==='US'?'Resmî sitede ABD kuruluş veya merkez bilgisi doğrulanamadı':'Hedef pazardaki faaliyet doğrulanamadı');
+          else verified.push(target);
+        }
       }
     });
   }
   // A later prospect with first-party evidence can displace an earlier generic shop.
   // Discovery signals order the queue only. They never add qualification points.
-  const weight = t=>Number(country==='US'?!!t.originProof:market.test(t.site))*4 + Number(!!t.store?.campaign)*2 +
+  const weight = t=>(state.signalFirst?demandRank(t.linksFound[0])*20:0)+Number(country==='US'?!!t.originProof:market.test(t.site))*4 + Number(!!t.store?.campaign)*2 +
     Number(!!t.origin?.ad)*9 + Math.min(9,signalRank(t.linksFound[0]||{title:''})) +
     (t.size==='target'?5:t.size==='small'?-3:0) +
     Number(!!t.store?.sales) + Number(!!t.store?.scale) + Number(!!t.store?.checkout);
@@ -276,12 +285,14 @@ async function collect(db, run, io, state, usage, reserve) {
   state.targets = verified.slice(0,6);
   if(io.seedSearch) state.backups=verified.slice(6);
   else for (const item of verified.slice(6)) record(usage,item,'Yedek','Bu turda altı markaya ulaşıldı');
-  usage.verified = verified.length;
+  usage.verified = sites;
+  if (state.signalFirst) usage.discovery.market=verified.length;
   usage.brand_domains = state.targets.map(t=>t.domain);
   usage.origins=state.targets.map(originSummary);
   usage.discovery.selectedAds=state.targets.filter(t=>t.origin.ad).length;
-  if (!usage.verified) {
-    if (usage.reserved.gemini) state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
+  if (!verified.length) {
+    if (state.signalFirst && usage.reserved.gemini) state.warnings.push('Sinyal, marka ve pazar birlikte doğrulanamadı. Claude çağrılmadı.');
+    else if (usage.reserved.gemini) state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
     delete state.targets;
     delete state.backups;
     state.phase = 4;
@@ -368,7 +379,7 @@ async function research(db,run,io,state,usage,reserve) {
     return !events.length || !linkSignals([{...t,row:events[0]}],events)[0].related;
   });
   const tasks = [];
-  if (gaps.length) {
+  if (!state.signalFirst && gaps.length) {
     // Lead each search with a high-value finding without losing the rest of the pool.
     const priority = t => {
       const a=audits.get(t.domain);
@@ -406,7 +417,16 @@ async function research(db,run,io,state,usage,reserve) {
   state.items = [];
   if (state.sourced) state.commercial=[];
   for (const target of targets) {
-    const events = evidenceFor(target,selected);
+    let events = evidenceFor(target,selected);
+    if (state.signalFirst) {
+      events=events.filter(actionable);
+      // Never let an incidental mention outrank the buyer's own live request.
+      const priority = row => {
+        const signal=profileFor(target,null,row,country).facts[0]?.signal;
+        return ({brief:400,senior:250,event:120}[signal]||0)+demandRank(row);
+      };
+      events.sort((a,b)=>priority(b)-priority(a));
+    }
     const {links,store,...brand} = target;
     const audit = audits.get(target.domain);
     if (!events.length) {
@@ -438,6 +458,22 @@ async function research(db,run,io,state,usage,reserve) {
     linkSignals([item],events.filter(r=>r.url!==brand.siteUrl));
     if (state.sourced) state.commercial.push(profileFor(target,audit,item.row,country,item.related));
     state.items.push(item);
+  }
+  if (state.signalFirst) {
+    const eligible=new Set();
+    state.commercial=state.commercial.flatMap(profile=>{
+      const candidate=reviewable(profile);
+      if (candidate) {
+        eligible.add(profile.domain);
+        return [candidate];
+      }
+      record(usage,{...profile,siteUrl:profile.facts[0]?.url},'Ticari kanıt',
+        'Açık talep, ilgili yönetici ilanı veya birbirini destekleyen iki kanıt bulunamadı');
+      return [];
+    });
+    state.items=state.items.filter(t=>eligible.has(t.domain));
+    usage.discovery.eligible=state.commercial.length;
+    if (!eligible.size) state.warnings.push('Puanlamaya uygun ticari kanıt yok. Claude çağrılmadı.');
   }
   if (state.items.length>6) {
     const requested=new Set(state.commercial?.filter(p=>p.facts.some(f=>f.signal==='brief')).map(p=>p.domain));
@@ -572,7 +608,7 @@ async function review(io, state, usage, reserve) {
   const { prompt, selected } = appendChecks(judgePrompt(state.items, country, false, state.commercial),state.probes || [],state.items.length);
   if (!(await reserve('claude'))) throw Error('Değerlendirme bütçesi yetersiz');
   const verdicts = await io.judge(prompt);
-  // All brands get two scores. Only an explicit request may enter the
+  // Each submitted brand gets two scores. Only an explicit request may enter the
   // existing independent checks for evidence, geography, scale and contacts.
   if (state.commercial) {
     usage.discovery.sent=selected.length;
