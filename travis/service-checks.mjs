@@ -77,11 +77,11 @@ export function serviceQueries(country,ranked,audits) {
     term+(tr?' ajans OR iş ilanı OR CRM':' agency OR hiring OR CRM')];
   const groups=[[],[]];
   for(const [i,t] of ranked.entries()){
-    const name='"'+t.company+'"';
+    const name='"'+t.company.replace(/["\\]/g,' ')+'"';
     const preferred=i%2===0?1:0;
     for(const j of [preferred,1-preferred]){
       const next=[...groups[j],name];
-      if(next.length>4 || next.join(' OR ').length+market.length+tails[j].length+4>200)continue;
+      if(next.join(' OR ').length+market.length+tails[j].length+4>200)continue;
       groups[j]=next;break;
     }
   }

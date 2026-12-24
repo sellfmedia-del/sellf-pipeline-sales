@@ -416,13 +416,14 @@ function showReport(r) {
   for (const [source,n] of Object.entries(r.yield_by_source)) line((source==='site_audit'?'Site denetimi':source==='ad_library'?'Reklam ve site denetimi':source)+' · '+n+' kart');
   if (Number.isInteger(r.researched)) {
     line(r.shortlisted+' aday marka · '+r.verified+' doğrulanan site · '+r.researched+' araştırılan marka');
-    line(r.signals+' güncel gelişme · '+r.matched+' marka değerlendirmeye geçti');
+    line(r.signals+' güncel gelişme · '+r.matched+' marka intent puanlamasına uygun');
   } else if (Number.isInteger(r.signals)) line(r.signals+' olay başlığı · '+r.shortlisted+' ön aday · '+r.verified+' doğrulanan site');
   if (r.discovery) {
     const d=r.discovery;
     line(d.directories+' dizin kaydı · '+d.sources+' sektör ve arama kaynağı · '+d.ads+' tarihli reklam kaydı');
     line((d.selectedAds||0)+' reklam veren araştırıldı · '+(d.adReviews||0)+' marka reklam ve site bulgusuyla değerlendirmeye geçti');
     if (Number.isInteger(d.backups)) line(d.backups+' yedek marka araştırıldı · '+d.remaining+' yedek bekliyor');
+    if (d.searchPool) line('Ek arama sorgularında adı geçen marka sayısı '+(d.named||0)+' / '+d.searchPool);
     if (r.origins?.length) {
       const detail=make('details','');
       detail.append(make('summary','','Markaların kaynakları ve ekip büyüklüğü'));
@@ -435,6 +436,24 @@ function showReport(r) {
       detail.append(make('p','','Reklam tarihi, dizindeki gözlem tarihidir. Bütçe ve hizmet alım niyeti ayrıca değerlendirilir.'));
       box.append(detail);
     }
+  }
+  if (r.commercial?.length) {
+    const detail=make('details','');
+    const ideas=r.commercial.filter(c=>c.status==='Hipotez');
+    const missing=r.commercial.filter(c=>c.status==='Yanıt doğrulanamadı').length;
+    detail.open=!r.total_added;
+    detail.append(make('summary','','Ticari değerlendirme · '+r.discovery.sent+' marka Claude’a iletildi · '+ideas.length+' hizmet hipotezi'));
+    detail.append(make('p','','Hipotezler görüşme öncesi doğrulama gerektirir. Tek başına kart, izleme veya Apollo sorgusu oluşturmaz.'));
+    if (missing) detail.append(make('p','',missing+' marka için model yanıtı doğrulanamadı.'));
+    for (const c of [...ideas,...r.commercial.filter(c=>c.status!=='Hipotez')]) {
+      detail.append(make('strong','',[c.company,c.service,c.status].filter(Boolean).join(' · ')));
+      if (c.fact) detail.append(make('p','',[c.kind,c.date || c.observed,c.fact].filter(Boolean).join(' · ')));
+      if (c.url) sourceLink(detail,c);
+      for (const text of [c.reason,c.why,c.timing && 'Zamanlama · '+c.timing,c.risk && 'Doğrulanacak nokta · '+c.risk])
+        if (text) detail.append(make('p','',text));
+      detail.append(make('br',''));
+    }
+    box.append(detail);
   }
   if (r.checks?.length) {
     const detail=make('details','');

@@ -44,10 +44,12 @@ test('six initial stores without a complete signal activate four reserves and se
     io.judge=async prompt=>{
       calls++;
       const rows=JSON.parse(prompt.split('\n').at(-1));
-      assert.equal(rows.length,1);
-      assert.equal(rows[0].company,'RetailCo5');
-      assert.equal(rows[0].investigate,'SEO');
-      return [{index:0,match:true,country:'US',points:[30,25,20,15,10],confidence:'high',check:'indexing'}];
+      assert.equal(rows.length,10);
+      assert.ok(rows.every(r=>r.reviewOnly));
+      const seo=rows.find(r=>r.company==='RetailCo5');
+      assert.match(seo.facts[0],/SEO/);
+      return [{index:0,match:true,country:'US',points:[30,25,20,15,10],confidence:'high'},
+        {index:seo.index,basis:0,service:'SEO',why:'Ürün görünürlüğü',timing:'Katalogda listeleniyor',risk:'Bilinçli olabilir'}];
     };
   });
   assert.equal(result.researched,10);
@@ -55,8 +57,10 @@ test('six initial stores without a complete signal activate four reserves and se
   assert.equal(result.discovery.selectedAds,2);
   assert.equal(result.matched,0);
   assert.equal(calls,1);
-  assert.equal(result.checks[0].url,'https://retailco5.example/products/desk');
-  assert.equal(result.checks[0].reviewed,true);
+  assert.equal(result.discovery.sent,10);
+  assert.equal(result.discovery.named,10);
+  assert.equal(result.commercial.find(r=>r.service==='SEO').url,'https://retailco5.example/products/desk');
+  assert.equal(result.commercial[0].status,'Yanıt doğrulanamadı');
   assert.equal(result.kurus,907);
   assert.equal(result.watch.length+view.leads.length+contacted+result.matches,0);
 });
@@ -129,8 +133,8 @@ test('probe-only review cannot trigger repairs, lead creation or contacts with a
       shops(io,1,[],0);
       io.judge=async(_,retry)=>{assert.ok(!retry);return answer};
     });
-    assert.equal(result.checks.length,1);
-    assert.equal(result.checks[0].question,null);
+    assert.equal(result.commercial.length,1);
+    assert.equal(result.commercial[0].status,'Yanıt doğrulanamadı');
     assert.equal(result.matches+result.watch.length+view.leads.length,0);
     assert.equal(result.reserved.recheck,undefined);
     assert.ok(!JSON.stringify(result).includes('<script>'));
@@ -156,16 +160,17 @@ test('more reviewed shops never expand provider inputs or crowd out existing ver
   }
 });
 
-test('all preview markets include one independent question without changing lead or watch counts',async()=>{
+test('all preview markets include two independent hypotheses without changing lead or watch counts',async()=>{
   for (const market of ['TR','UK','US']) {
     const {result,view}=await simulate(market,sampleService);
     assert.equal(result.discovery.backups,1);
-    assert.equal(result.checks[0].service,'SEO');
-    assert.equal(result.checks[0].reviewed,true);
+    const ideas=result.commercial.filter(c=>c.status==='Hipotez');
+    assert.equal(result.discovery.sent,7);
+    assert.deepEqual(ideas.map(c=>c.service).sort(),['CRM','SEO']);
     assert.equal(result.kurus,907);
     assert.equal(result.total_added,2);
     assert.equal(result.watch.length,1);
-    assert.ok(!view.leads.some(c=>c.company===result.checks[0].company));
+    assert.ok(!view.leads.some(c=>ideas.some(p=>p.company===c.company)));
   }
 });
 test('acquisition campaign plus current ad can trigger CRM investigation, never an inferred need',async()=>{
@@ -177,11 +182,11 @@ test('acquisition campaign plus current ad can trigger CRM investigation, never 
       if(audit) p.store=siteSnapshot(p.text+' Save 15% on your first purchase.',url,host);
       return p;
     };
-    io.judge=async()=>[{index:0,check:'retention'}];
+    io.judge=async()=>[{index:0,service:'CRM',basis:1,why:'İlk sipariş teklifi',timing:'Kampanya görünür durumda',risk:'Tekrar sipariş oranı belirsiz'}];
   });
-  assert.equal(result.discovery.checksSent,1);
-  assert.equal(result.checks[0].service,'Reklam ve CRM');
-  assert.match(result.checks[0].question,/tekrar satın/);
+  assert.equal(result.discovery.sent,1);
+  assert.equal(result.commercial[0].service,'CRM');
+  assert.match(result.commercial[0].fact,/15%/);
   assert.equal(result.total_added+result.matches+view.leads.length+result.watch.length,0);
 });
 
@@ -200,7 +205,9 @@ test('20 stores can share one capped review and optional repair across exchange-
       io.judge=async (prompt,retry)=>{
         calls++;
         assert.ok(Buffer.byteLength(prompt)<=(retry?2450:11000));
-        assert.ok(JSON.parse(prompt.split('\n').at(-1)).length<=(retry?1:6));
+        const rows=JSON.parse(prompt.split('\n').at(-1));
+        assert.equal(rows.length,retry?1:20);
+        assert.equal(rows.filter(r=>!r.reviewOnly).length,retry?1:6);
         return [];
       };
     });

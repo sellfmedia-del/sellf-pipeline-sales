@@ -37,6 +37,9 @@ const sales = /\b(?:shop now|add to (?:bag|cart|basket)|buy now|order now|shop a
 const scale = /\b(?:[1-9]\d{1,4}|[1-9]\d{0,2}[,.]\d{3})\+?\s+(?:(?:retail|physical|owned|global)\s+)?(?:stores|shops|countries|locations|employees|stockists|retailers|mağaza|ülke|çalışan|satış noktası)/iu;
 const checkout = /\b(?:checkout is (?:currently |temporarily )?(?:unavailable|disabled)|we (?:cannot|are unable to) (?:currently )?accept (?:online )?(?:orders|payments))\b|(?:şu anda|geçici olarak) (?:ödeme|sipariş) alamıyoruz/iu;
 
+// Commercial context only. These phrases must not become audit failures or buying signals.
+const business = /\b(?:subscribe (?:and|&) save|monthly subscription|rewards program(?:me)?|loyalty program(?:me)?|refer a friend|corporate gift(?:ing|s)|wholesale (?:orders|inquiries|partners)|free shipping (?:on|over)|build (?:a|your) bundle)\b|abonelik|sadakat programı|kurumsal hediye|toptan satış|üzeri ücretsiz kargo/iu;
+
 function snippet(text, pattern, padding=45) {
   const m = text.match(pattern);
   if (!m) return '';
@@ -93,7 +96,7 @@ export function siteSnapshot(html,base,domain) {
     url:url.href, links, promo, tags, title:tagged(document,'title'), h1:tagged(document,'h1'),
     noindex:robots, homeCanonical:!!declared && new URL(declared).pathname==='/' && url.pathname!=='/',
     langConflict:locale && ['tr','en'].includes(language) && locale!==language ? locale+' / '+language : '',
-    campaign:promotion,
+    campaign:promotion, business:snippet(text,business,32),
     scale:snippet(text,scale,35), sales:sales.test(text), checkout:snippet(text,checkout,28)
   };
 }
@@ -160,7 +163,13 @@ export async function auditBrand(target, io) {
   const background = owned(target.siteUrl,domain) && snippet(target.site || '',scale,35);
   const tags=[...new Set(list.flatMap(p=>p.tags))];
   issues.sort((a,b)=>Number(b.strong)-Number(a.strong));
+  const context=[];
+  for (const page of list) {
+    if (page.business && !context.some(p=>p.fact===page.business)) context.push(proof(page,page.business));
+  }
+  const product=catalogue.find(p=>p.kind==='product') || catalogue[0] || list[0];
   return {observedAt, pages:list.length, unavailable, tags, issues,
+    context:context.slice(0,2), product:product && proof(product,product.h1 || product.title),
     campaign:drive ? {...proof(drive,drive.campaign),kind:trigger(drive.campaign)} : null, scale:size ? proof(size,size.scale) : background ? {url:target.siteUrl,fact:background} : undefined};
 }
 

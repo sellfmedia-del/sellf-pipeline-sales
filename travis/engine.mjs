@@ -1,4 +1,5 @@
-import { investigation, appendChecks, checkResults, serviceQueries } from './service-checks.mjs';
+import { currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
+import { appendChecks, checkResults, serviceQueries } from './service-checks.mjs';
 import { ledger } from './budget.mjs';
 import { auditBrand, auditSummary, liveEvidence } from './site-audit.mjs';
 import {
@@ -150,7 +151,7 @@ export function prePrompt(rows, country, history) {
     38500,
   );
 }
-export function judgePrompt(items, country, retry = false) {
+export function judgePrompt(items, country, retry = false, profiles) {
   const auditing = items.some(item=>item.audit?.issues.length);
   const intro =
     'Sellf Media growth analyst. Today ' +
@@ -169,6 +170,9 @@ export function judgePrompt(items, country, retry = false) {
     'For news, fact must quote the event. Geography must quote the site or news explicitly proving market (US origin required). Scale must quote literal size evidence or be empty. ' +
     'Score integers: buying intent 0-30, need 0-25, capacity 0-20 (0 if unknown), urgency 0-15, ICP 0-10. confidence high or medium. ' +
     'Write remaining fields in Turkish, <100 chars each: event, hypothesis, specific Sellf service, timing, counterargument, decision maker role, opening pitch, capacity estimate. No contact guesses.\n';
+  if (profiles?.length && !retry) {
+    return commercialPrompt(intro,items,profiles,(item,i,size)=>evidence(item,i,country,false,size),country);
+  }
   // Reduce text per item before dropping a candidate (UTF-8 length varies).
   const max = retry ? 2450 : 11000;
   let packed;
@@ -196,6 +200,7 @@ export function report(state, usage) {
     unselected: usage.unselected || [],
     focus: usage.focus,
     discovery:usage.discovery,
+    commercial:usage.commercial,
     checks:usage.checks || [],
     origins:usage.origins,
     researched: usage.researched,
@@ -326,8 +331,9 @@ async function research(db,run,io,state,usage,reserve) {
         state.warnings.push(target.company+' için site denetimi tamamlanamadı.');
         continue;
       }
-      audits.set(target.domain,audit);
       usage.audits.push(auditSummary(audit,target.company));
+      // Keep the raw audit visible, but a retired SKU alone cannot qualify a brand.
+      audits.set(target.domain,state.sourced?{...audit,issues:audit.issues.filter(relevantIssue)}:audit);
     }
     return selectSources(raw,seen,country);
   }
@@ -370,7 +376,11 @@ async function research(db,run,io,state,usage,reserve) {
     const ranked = gaps.slice().sort((a,b)=>priority(b)-priority(a));
     if (state.sourced) {
       const pair=serviceQueries(country,ranked,audits);
-      tasks.push(['direct',()=>io.detail(pair)]);
+      usage.discovery.searchPool=ranked.length;
+      tasks.push(['direct',()=>{
+        usage.discovery.named=ranked.filter(t=>pair.some(q=>q.includes('"'+t.company+'"'))).length;
+        return io.detail(pair);
+      }]);
     } else {
       const ordered = priority(ranked[0])>=2 ?
         [...ranked.filter((_,i)=>i%2===0),...ranked.filter((_,i)=>i%2===1)] : ranked;
@@ -393,13 +403,14 @@ async function research(db,run,io,state,usage,reserve) {
   const selected = selectSources(raw,seen,country);
   const matched = new Set();
   state.items = [];
-  const probes=[];
+  if (state.sourced) state.commercial=[];
   for (const target of targets) {
     const events = evidenceFor(target,selected);
     const {links,store,...brand} = target;
     const audit = audits.get(target.domain);
+    if (state.sourced) state.commercial.push(profileFor(target,audit,events[0]));
     if (!events.length) {
-      if (audit?.issues.length && target.origin?.ad) {
+      if (audit?.issues.length && currentAd(target)) {
         const ad=target.origin.ad;
         state.items.push({...brand,audit,row:{source_type:'ad_library',title:ad.fact,content:'',
           published_date:ad.date,url:ad.url}});
@@ -410,9 +421,7 @@ async function research(db,run,io,state,usage,reserve) {
           title:target.company,content:audit.campaign.fact};
         state.items.push({...brand,audit,row});
         usage.siteOnly++;
-      } else {
-        const probe=state.sourced && investigation(target,audit);
-        if(probe) probes.push(probe);
+      } else if (!state.sourced) {
         const reason = !audit?.pages ? 'Mağaza sayfaları incelenemedi' :
           audit.issues.length ? 'Site bulgusu var, ayrı bir ticari sinyal doğrulanamadı' :
           'İncelenen sayfalarda somut bir hizmet ihtiyacı doğrulanamadı';
@@ -425,15 +434,11 @@ async function research(db,run,io,state,usage,reserve) {
     linkSignals([item],events.filter(r=>r.url!==brand.siteUrl));
     state.items.push(item);
   }
-  if (probes.length) {
-    state.probes=probes.sort((a,b)=>Number(b.strong)-Number(a.strong));
-    usage.checks=checkResults(state.probes,0,[],[]);
-  }
   if (state.items.length>6) {
     const priority=t=>signalRank(t.row)+(t.audit?.issues[0]?.strong?5:0)+(t.related?3:0)+(t.origin?.ad?2:0);
     state.items.sort((a,b)=>priority(b)-priority(a));
     for (const item of state.items.splice(6)) {
-      record(usage,item,'Yedek','Tek değerlendirme çağrısında altı daha güçlü aday seçildi');
+      record(usage,item,'Yedek','Intent puanlamasına altı daha güçlü aday seçildi');
       usage.brand_domains=usage.brand_domains.filter(d=>d!==item.domain);
     }
   }
@@ -467,7 +472,7 @@ async function research(db,run,io,state,usage,reserve) {
     const body = trim(plain(await io.page(item.row.url,3200).catch(()=>'')),3200);
     item.row = {...item.row,content:trim(item.row.content+' '+body,3000)};
   }));
-  state.phase = state.items.length || probes.length ? 2 : 4;
+  state.phase = state.items.length || state.commercial?.length ? 2 : 4;
 }
 
 async function screenSources(db, run, io, state, usage, reserve) {
@@ -555,9 +560,21 @@ async function verifySite(item, io, country) {
 
 async function review(io, state, usage, reserve) {
   const country = state.target_country;
-  const { prompt, selected } = appendChecks(judgePrompt(state.items, country),state.probes || [],state.items.length);
+  const { prompt, selected } = appendChecks(judgePrompt(state.items, country, false, state.commercial),state.probes || [],state.items.length);
   if (!(await reserve('claude'))) throw Error('Değerlendirme bütçesi yetersiz');
   const verdicts = await io.judge(prompt);
+  // Only the original evidence-backed items have scoring indices. Commercial
+  // hypotheses never enter the repair queue or the contact lookup.
+  if (state.commercial) {
+    usage.discovery.sent=selected.length;
+    usage.commercial=commercialResults(state.commercial,selected,verdicts,state.items);
+    const compact=selected.filter(r=>r.reviewOnly && r.index<state.items.length);
+    if (compact.length) {
+      usage.matched-=compact.length;
+      state.warnings.push('Metin sınırı nedeniyle '+compact.length+' aday yalnızca ticari açıdan incelendi.');
+    }
+    delete state.commercial;
+  }
   // Investigation results never enter qualify(), watch, Apollo or publication.
   if (state.probes) {
     usage.checks=checkResults(state.probes,state.items.length,selected,verdicts);
@@ -579,14 +596,27 @@ async function review(io, state, usage, reserve) {
       }
       return null;
     });
+    if (usage.commercial) {
+      const outcome={company:item.company,status:accepted?'Intent puanlandı':verdict?'Intent elendi':'Yanıt doğrulanamadı',
+        url:item.row.url,why:accepted?.why,timing:accepted?.timing,risk:accepted?.risk,
+        reason:accepted?accepted.need:usage.decisions.at(-1).reason};
+      const previous=usage.commercial.findIndex(r=>r.company===item.company);
+      if (previous>=0) usage.commercial[previous]=outcome;
+      else usage.commercial.push(outcome);
+    }
     if (accepted) {
       record(usage, item, stage, accepted.required ? 'Karar alıcı kontrolüne geçti' : 'İzlemeye alındı', score);
       qualified.push(accepted);
     }
   }
   for (const [index, item] of state.items.entries()) {
+    if (selected.some(v=>v.index===index && v.reviewOnly)) {
+      usage.retry_urls.unshift(item.row.url);
+      continue;
+    }
     const included = selected.some(v => v.index === index);
-    const verdict = included ? verdicts.find(v => v?.index === index) : null;
+    const answers = included ? verdicts.filter(v => v?.index === index) : [];
+    const verdict = answers.length===1 ? answers[0] : null;
     evaluate(item, verdict);
     if (!included) usage.decisions.at(-1).reason = 'İstek boyutu nedeniyle sırada kaldı';
   }

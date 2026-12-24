@@ -175,7 +175,8 @@ export function sampleService(io) {
     const candidate=extra.find(b=>b.domain===domain);
     if (!candidate) return inspect(url,domain,audit);
     if (!audit) return {};
-    const text=candidate.company+' storefront. Shop now.';
+    const text=candidate.company+' storefront. Shop now.'+
+      (candidate.company==='WillowStone'?' Subscribe and save 15% on every delivery.':'');
     const markup=domain!=='cedarcove.example'?'':url.endsWith('/')?
       '<a href="/products/desk">Desk</a>':'<meta name="robots" content="noindex"><h1>Desk</h1>';
     return {text,store:siteSnapshot(markup+text,url,domain)};
@@ -183,7 +184,14 @@ export function sampleService(io) {
   io.judge=async prompt=>{
     const rows=JSON.parse(prompt.split('\n').at(-1));
     const verdicts=await judge(prompt);
-    return rows.map((r,i)=>r.investigate?{index:r.index,check:'indexing'}:verdicts[i]);
+    return rows.map((r,i)=>{
+      if (!r.reviewOnly) return verdicts[i];
+      if (r.company==='CedarCove') return {index:r.index,basis:0,service:'SEO',
+        why:'Ürün aramalarda görünmeyebilir.',timing:'Ürün hâlâ katalogda listeleniyor.',risk:'İndeksleme bilinçli kapatılmış olabilir.'};
+      if (r.company==='WillowStone') return {index:r.index,basis:0,service:'CRM',
+        why:'Tekrar sipariş akışı test edilebilir.',timing:'Abonelik teklifi mağazada görünür durumda.',risk:'Aboneliğe geçiş oranı bilinmiyor.'};
+      return {index:r.index,pass:'Güncel ticari gerekçe bulunamadı.'};
+    });
   };
 }
 

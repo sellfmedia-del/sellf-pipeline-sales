@@ -135,7 +135,7 @@ test('real ads alone are insufficient, verified issues and exact evidence can re
       };
       io.judge=async prompt=>{
         judged++;
-        assert.ok(prompt.includes(title));
+        assert.equal(prompt.includes(title),variant!=='wrongDomain');
         const answer=(await judge())[0];
         return [{...answer,fact:variant==='wrongQuote'?'Invented campaign name':title,scale:'with 60 employees',
           geography:variant==='foreign'?'Canadian company':'American company',
@@ -150,7 +150,7 @@ test('real ads alone are insufficient, verified issues and exact evidence can re
       assert.equal(result.origins[0].size,'target');
     }else{
       assert.equal(result.matches,0,variant);assert.equal(result.total_added,0,variant);
-      if (['only','large'].includes(variant))assert.equal(judged,0);
+      assert.equal(judged,variant==='large'?0:['wrongQuote','foreign'].includes(variant)?2:1,variant);
     }
   }
 });
