@@ -14,9 +14,20 @@ export function jobTitle(row) {
     (opening.test(row.title+' '+trim(row.content,170)) || destination.test(row.url||'') ||
       /\b(?:jobs|careers)\b|iş ilanı/i.test(row.title));
 }
+// A hiring company may name its consumer brand in a dedicated section after
+// a platform login notice. Only accept the subject, never arbitrary mentions.
+export function brandSection(row,company) {
+  if (!jobTitle(row)) return '';
+  const text=trim(plain(row.content),1800).split(/similar jobs|other open positions|related jobs|people also viewed|benzer ilanlar/iu)[0];
+  const quote=text.match(/\b(?:brand description|about (?:the|our) brand|company description|marka hakkında|marka tanımı)\s*[:#–-]*\s*([\p{L}\p{N} &.'’+,®™“”"\/-]{3,48}?)\s+(?:is|was|has|operates|sells|offers|provides|builds|designs|üretir|sunar|olarak)\b/iu);
+  if (!quote || key(quote[1]).length<4 || (company && key(company)!==key(quote[1]))) return '';
+  if (/\b(?:our client|recruiting for|on behalf of|rivals?|competitors?|alternatives to|compared to)\b|müşterimiz|rakipleri/iu.test(text.slice(0,quote.index))) return '';
+  return text.slice(quote.index+quote[0].indexOf(quote[1]));
+}
+
 export function jobEvidence(row,company,body='') {
   if (!jobTitle(row) && !(role.test(row.title) && opening.test(row.title+' '+trim(row.content,180)))) return;
-  if (!key(row.title).includes(key(company))) return;
+  if (!key(row.title).includes(key(company)) && !brandSection(row,company)) return;
   const page=trim(plain(body),20000);
   const identity=key(page.slice(0,3500)).includes(key(company));
   const text=trim([row.title,row.content,identity?page:''].join(' · '),22500)

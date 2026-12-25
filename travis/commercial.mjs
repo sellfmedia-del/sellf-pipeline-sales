@@ -1,4 +1,4 @@
-import {jobTitle} from './job-evidence.mjs';
+import {jobTitle,brandSection} from './job-evidence.mjs';
 import {validProfileProof} from './company-profiles.mjs';
 import { stalePromotion } from './site-audit.mjs';
 import { usEvidence } from './market.mjs';
@@ -29,7 +29,8 @@ export function profileFor(target,audit,event,country,related,job) {
     if (!facts.some(f=>f.fact===fact)) facts.push({kind,fact,url,date:date?.slice(0,10),signal});
   }
   if (event?.published_date && event.source_type!=='ad_library') {
-    const text=trim(event.title+' '+(event.content||''),2000);
+    const section=brandSection(event,company);
+    const text=trim((section?trim(event.title,95):event.title)+' '+(section || event.content || ''),2000);
     // Keep literal procurement language even when a publisher prefaces it with a long heading.
     const match=procurement.exec(text);
     const start=match?text.toLowerCase().lastIndexOf(company.toLowerCase(),match.index):-1;

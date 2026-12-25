@@ -442,6 +442,7 @@ function showReport(r) {
   if (r.discovery) {
     const d=r.discovery;
     if (d.signalFirst) {
+      if (d.focus) line('Sektör · '+d.focus+' · '+d.repeated+' tekrar ve '+d.lists+' ajans listesi elendi'+(d.fallback?' · Yedek sektör araması kullanıldı':''));
       line(d.sources+' kaynak kaydı · '+d.triggers+' güncel sinyal · '+d.market+' marka için pazar doğrulandı');
       line((d.eligible||0)+' marka ticari kanıt kontrolünü geçti · '+d.sent+' marka Claude’a gönderildi');
     } else {

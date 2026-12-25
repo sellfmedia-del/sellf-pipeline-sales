@@ -1,3 +1,4 @@
+import {brandSection} from './job-evidence.mjs';
 import { usEvidence } from './market.mjs';
 import { canonical, domainOf, fresh, key, plain, potential, trim } from './quality.mjs';
 import { excludedBuyer, signalRank, signals } from './signals.mjs';
@@ -131,9 +132,10 @@ export function evidenceFor(target,rows) {
   const result = new Map();
   for (const row of rows) {
     if (!potential(row) || indexPage.test(row.title+' '+row.content.slice(0,180))) continue;
-    const text = row.title+' '+row.content;
+    const section=brandSection(row,target.company);
+    const text = row.title+' '+(section || row.content);
     const at = words(text).indexOf(words(target.company));
-    if (at<0 || !potential({url:row.url,title:text.slice(Math.max(0,at-120),at+250)})) continue;
+    if (at<0 || (!section && !potential({url:row.url,title:text.slice(Math.max(0,at-120),at+250)}))) continue;
     // A rival named only in a list is not the subject of the headline.
     const namedInTitle=names(row.title,target.company);
     if (!namedInTitle && /\b(?:competitors?|peers|rivals?|alternatives to|competes with|compared to|similar to)\b|rakipleri/iu.test(text.slice(Math.max(0,at-125),at))) continue;

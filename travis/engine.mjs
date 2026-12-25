@@ -333,7 +333,9 @@ async function collect(db, run, io, state, usage, reserve) {
     }));
   }
   if (!verified.length) {
-    if (state.signalFirst && usage.reserved.gemini) state.warnings.push('Sinyal, marka ve pazar birlikte doğrulanamadı. Claude çağrılmadı.');
+    if (state.signalFirst && usage.reserved.gemini) state.warnings.push(pool.length?
+      'Sinyal, marka ve pazar birlikte doğrulanamadı. Claude çağrılmadı.':
+      'Ön elemeden geçen yeni marka yok. Site ve pazar kontrolüne gerek kalmadı. Claude çağrılmadı.');
     else if (usage.reserved.gemini) state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
     delete state.targets;
     delete state.backups;
