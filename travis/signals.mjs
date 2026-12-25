@@ -34,6 +34,10 @@ export function excludedSource(row, country) {
   if (directoryEntry(row)) return true;
   const snippet = row.title + ' ' + row.content;
   const host = new URL(row.url).hostname;
+  if (/(^|\.)upwork\.com$|(^|\.)muckrack\.com$/i.test(host) ||
+      /\b(?:government (?:marketing|rfps?)|online university|agency rfp radar|agency field guide|job vacancies|salary (?:guide|20\d\d)|pricing guide|buyer guide|the best branding companies|agencia de marketing)\b/i.test(row.title)) return true;
+  if (country==='US' && /\b(?:ai startup|ai fintech|ai chips?|ai agents?|ai tools?|ai search startup|ai safety|safety auditors?|vibe coding|software startup|gold stream)\b/i.test(row.title) &&
+      !/\b(?:ecommerce|dtc|consumer brand|retail brand)\b/i.test(row.title)) return true;
   if (/^(?:in review|this week in|how to|why |top [0-9]+ |investor alert|class action|are .+fair deals)|news and archive$/iu.test(row.title)) return true;
   if (/reintroduce myself|i['’]m .{0,60}a fractional (?:cmo|chief marketing officer)|partnership to help (?:international|global) brands|our agency (?:offers|provides)|we help brands/iu.test(snippet)) return true;
   if (country === 'US' && /^(?:foreign brands|international retailers)\b/i.test(row.title)) return true;

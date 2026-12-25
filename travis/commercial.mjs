@@ -43,7 +43,7 @@ export function profileFor(target,audit,event,country,related,job) {
     const signal=!active ? undefined : job?'agencyRole':!vacancy && request(fact,company)?'brief':senior?'senior':
       tags.some(t=>['jobs','leadership','funding','expansion'].includes(t))?'event':undefined;
     add('Gelişme',{url:event.url,fact},event.published_date,true,signal);
-    if (active && job) add(job.type==='select'?'İlanda ajans seçimi':'İlanda ajans yönetimi',
+    if (active && job) add(job.type==='select'?'İlanda ajans seçimi':job.type==='experience'?'Ajans yönetimi deneyimi':'İlanda ajans yönetimi',
       {url:event.url,fact:job.fact},event.published_date,true,'roleDuty');
     // linkSignals has already checked a distinct publisher and event class.
     if (signal && related && fresh(related.published_date) && !closed.test(related.excerpt)) {
@@ -107,7 +107,7 @@ const instructions=bound=>' For EVERY index give independent integer scores 0-10
   (bound?'Copy the first fact ID and BOTH IDs for paired signals. Keep index numeric. Each text field needs 5-45 characters. ':
     'Use basis=[] if nothing relevant, cite BOTH indices for paired signals. ')+
   '70+ opportunity requires a concrete active need: relevant senior hire, agency search, or two complementary observations. 70+ intent requires an explicit procurement request. '+
-  'Use why to explain opportunity and risk to explain intent. Give a brand-specific Turkish rationale, timing and missing proof in <=45 chars each. Cite the actual offer, role or product. No placeholders. Ads alone do not prove spend or problems. A job is not an agency request. Agency selection or management duties are watch-only. Cite the job and duty together, distinguish selecting from managing. '+
+  'Use why to explain opportunity and risk to explain intent. Give a brand-specific Turkish rationale, timing and missing proof in <=45 chars each. Cite the actual offer, role or product. No placeholders. Ads alone do not prove spend or problems. A job is not an agency request. Agency selection or management duties are watch-only. Cite the job and duty together, distinguish selection, management and prior experience. Experience alone is not a mandate. '+
   'Ad counts describe creatives only. Never infer spend, scale, investment or continuous activity from counts. The observed date is a snapshot, not a launch or start date. Rewards menus alone do not prove a new initiative. Product and category examples provide context only. '+
   'For brief=true ALSO provide the full qualification fields above. Quote the buyer and active request verbatim for fact. Otherwise omit extra fields. Max 300 tokens per brief, 95 otherwise.';
 

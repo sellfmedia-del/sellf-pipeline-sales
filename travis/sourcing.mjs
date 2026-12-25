@@ -142,10 +142,10 @@ export function demandQueries(country,focus,sector) {
     linkedin:['"ajans arıyoruz" e-ticaret','"performans ajansı" arıyoruz','"e-ticaret direktörü" arıyoruz']
   };
   return {
-    web:[market+' consumer brand "seeks a marketing agency" OR "agency review" OR "agency pitch" -government -county',
-      market+' ecommerce brand "Head of Ecommerce" OR "Director of Growth" hiring apply -recruitment -staffing'],
+    web:[market+' consumer brand "seeks a marketing agency" OR "agency review" OR "agency pitch" -government -county -university -site:upwork.com -directory',
+      market+' ecommerce brand "Head of Ecommerce" OR "Director of Growth" hiring apply -recruitment -staffing -salary -vacancies'],
     extra:[market+' '+focus+' brand "new CMO" OR "appoints" marketing director OR "retail expansion"',
-      market+' brand "looking for a digital agency" OR "seeking a paid media agency" OR "marketing RFP" -site:gov -council -police'],
+      market+' brand "looking for a digital agency" OR "seeking a paid media agency" OR "agency of record review" -site:gov -council -police -government -site:upwork.com'],
     linkedin:[market+' "looking for a digital agency"',market+' "seeking a marketing agency"',market+' "hiring" "Head of Ecommerce"']
   };
 }

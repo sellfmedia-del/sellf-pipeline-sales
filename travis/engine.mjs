@@ -1,4 +1,5 @@
-import { jobEvidence, jobTitle } from './job-evidence.mjs';
+import {manualCards,shortlistForReview} from './manual-review.mjs';
+import { jobEvidence, jobTitle, postingText } from './job-evidence.mjs';
 import { resolveProfiles } from './company-profiles.mjs';
 import { reviewable, purchaseProof, currentAd, relevantIssue, profileFor, commercialPrompt, commercialResults } from './commercial.mjs';
 import { appendChecks, checkResults, serviceQueries } from './service-checks.mjs';
@@ -191,6 +192,7 @@ export function report(state, usage) {
     phase: state.phase,
     completed: state.phase === 4,
     total_added: added,
+    manual_added: usage.manualAdded || 0,
     source_count: usage.source_count || 0,
     kurus: usage.kurus || 0,
     reserved: usage.reserved,
@@ -259,6 +261,7 @@ async function collect(db, run, io, state, usage, reserve) {
   const {pool,events}=await discover(io,country,history,prior,raw,known,usage,state,reserve,
     (item,reason)=>record(usage,item,'Hedef kitle',reason),seen,rows=>saveSources(db,run,rows));
   usage.shortlisted = pool.length;
+  if (state.signalFirst && state.manualReview) state.pending=shortlistForReview(pool,events,country);
   const market = territory[country] || /founded in|headquartered|American (brand|company)|US-based/i;
   // Two bounded batches leave time for redirects, market evidence and the checkpoint.
   const verified = [], unresolved=[];
@@ -268,12 +271,19 @@ async function collect(db, run, io, state, usage, reserve) {
     const batch = pool.slice(n,n+width);
     const checked = await Promise.all(batch.map(item=>verifyBrand(item,io,country,market)));
     checked.forEach((target,i)=>{
-      if (target.reason) record(usage,batch[i],'Site',target.reason);
+      const pending=state.pending?.find(t=>t.domain===batch[i].domain);
+      if (target.reason) {
+        if (pending && target.excluded) pending.excluded=true;
+        record(usage,batch[i],'Site',target.reason);
+      }
       else {
         target.size=employeeBand(target.teamText || target.site);
         delete target.teamText;
         target.linksFound=evidenceFor(target,events).filter(r=>!seen.has(r.url));
-        if (target.size==='large') record(usage,target,'Hedef kitle','Resmî sitede 250 üzeri çalışan bilgisi');
+        if (target.size==='large') {
+          if (pending) pending.excluded=true;
+          record(usage,target,'Hedef kitle','Resmî sitede 250 üzeri çalışan bilgisi');
+        }
         else if (io.seedSearch && !target.storefront && !target.store?.sales && !target.store?.links?.product?.length &&
           !/add to cart|shop now|online store|sepete ekle|satın al/i.test(target.site))
           record(usage,target,'Hedef kitle','Doğrudan e-ticaret kanalı doğrulanamadı');
@@ -311,6 +321,17 @@ async function collect(db, run, io, state, usage, reserve) {
   usage.brand_domains = state.targets.map(t=>t.domain);
   usage.origins=state.targets.map(originSummary);
   usage.discovery.selectedAds=state.targets.filter(t=>t.origin.ad).length;
+  // Missing site or HQ evidence need not discard an otherwise bound job.
+  // Check for closure or refusal even when the scoring phase will be skipped.
+  if (state.pending) {
+    const unverified=state.pending.filter(b=>!b.excluded && !verified.some(t=>t.domain===b.domain));
+    await Promise.all(unverified.map(async buyer=>{
+      const row=buyer.rows.find(jobTitle);
+      if (!row) return;
+      const page=await (io.jobPage?io.jobPage(row.url):io.page(row.url,20000)).catch(()=>'');
+      readDuty(row,buyer.company,page,usage);
+    }));
+  }
   if (!verified.length) {
     if (state.signalFirst && usage.reserved.gemini) state.warnings.push('Sinyal, marka ve pazar birlikte doğrulanamadı. Claude çağrılmadı.');
     else if (usage.reserved.gemini) state.warnings.push(pool.length?'Hedef markalar doğrulanamadı.':'Yeni hedef marka bulunamadı.');
@@ -334,6 +355,17 @@ async function collect(db, run, io, state, usage, reserve) {
 function originSummary(t) {
   return {company:t.company,kind:t.origin.kind,url:t.origin.url,date:t.origin.ad?.date,
     size:t.size,teamPage:t.size?t.teamPage:undefined};
+}
+
+function readDuty(row,company,page,usage) {
+  const trace=usage.signalTrail?.find(s=>s.url===row.url);
+  const body=postingText(row,company,page);
+  const job=jobEvidence(row,company,body);
+  if (trace) {
+    if (page!==undefined) trace.jobRead=key(body.slice(0,3500)).includes(key(company)) && body.length>150;
+    if (job) trace.job={...job,company};
+  }
+  return job;
 }
 
 async function research(db,run,io,state,usage,reserve) {
@@ -446,7 +478,7 @@ async function research(db,run,io,state,usage,reserve) {
       .filter(r=>jobTitle(r) || signals(r).includes('jobs')).slice(0,2)));
     await Promise.all([...jobs].slice(0,20).map(async row=>{
       const body=descriptions.has(row.url)?row.title+' '+descriptions.get(row.url):
-        await io.page(row.url,20000).catch(()=>'');
+        await (io.jobPage?io.jobPage(row.url):io.page(row.url,20000)).catch(()=>'');
       jobPages.set(row.url,body);
     }));
   }
@@ -458,11 +490,9 @@ async function research(db,run,io,state,usage,reserve) {
     const duties=new Map();
     if (state.signalFirst) {
       events=events.filter(actionable).filter(row=>{
-        const job=jobEvidence(row,target.company,jobPages.get(row.url));
+        const job=readDuty(row,target.company,jobPages.get(row.url),usage);
         if (!job) return true;
         duties.set(row.url,job);
-        const trace=usage.signalTrail?.find(s=>s.url===row.url);
-        if (trace) trace.job=job;
         if (['closed','against'].includes(job.type)) {
           record(usage,{...target,row},'İş ilanı',job.type==='closed'?'İlan kapalı':'Dış hizmet kullanımına karşı ifade bulundu');
           return false;
@@ -475,6 +505,7 @@ async function research(db,run,io,state,usage,reserve) {
         const signal=profileFor(target,null,row,country,null,job).facts[0]?.signal;
         if (job?.type==='select') return 380;
         if (job?.type==='manage') return 350;
+        if (job?.type==='experience') return 320;
         return ({brief:400,senior:250,event:120}[signal]||0)+demandRank(row);
       };
       events.sort((a,b)=>priority(b)-priority(a));
@@ -563,7 +594,7 @@ async function research(db,run,io,state,usage,reserve) {
   await saveSources(db,run,rows.filter(r=>!archived.has(r.url)));
   await Promise.all(state.items.map(async item=>{
     if (['site_audit','ad_library'].includes(item.row.source_type)) return;
-    const body = trim(plain(jobPages.has(item.row.url)?jobPages.get(item.row.url):await io.page(item.row.url,3200).catch(()=>'')),3200);
+    const body = trim(plain(jobPages.has(item.row.url)?postingText(item.row,item.company,jobPages.get(item.row.url)):await io.page(item.row.url,3200).catch(()=>'')),3200);
     item.row = {...item.row,content:trim(item.row.content+' '+body,3000)};
   }));
   state.phase = state.items.length || state.commercial?.length ? 2 : 4;
@@ -680,6 +711,10 @@ async function review(io, state, usage, reserve) {
     const stage = retry ? 'Ek kontrol' : item.row.source_type==='site_audit' ? 'Site değerlendirmesi' :
       item.row.source_type==='ad_library' ? 'Reklam ve site değerlendirmesi' : 'Değerlendirme';
     const accepted = qualify(verdict, item, country, (reason, recoverable) => {
+      if (['Özel sektör alıcı markası değil','Hedef ülke uyuşmuyor','Marka adı kaynaklarla eşleşmiyor'].includes(reason)) {
+        const pending=state.pending?.find(t=>t.domain===item.domain);
+        if (pending) pending.excluded=true;
+      }
       record(usage, item, stage, reason, score);
       if (recoverable) {
         usage.retry_urls.unshift(item.row.url);
@@ -764,14 +799,17 @@ async function publish(db, run, io, state, usage) {
   usage.yield_by_source = {};
   usage.decisions ||= [];
   const outcome = (c, reason) => record(usage, {company:c.company, row:c.proof[0]}, 'Kart', reason, c.score);
-  for (const c of state.candidates) {
+  const published=new Set();
+  const manual=manualCards(state,usage);
+  for (const c of [...(state.candidates || []),...manual]) {
+    if (published.has(c.domain)) continue;
     const assessment=usage.commercial?.find(r=>r.company===c.company);
     if (known.has(key(c.company)) || known.has(c.domain)) {
       if (assessment) assessment.status='Zaten kayıtlı';
       if (c.proof?.length) outcome(c, 'Marka zaten kayıtlı');
       continue;
     }
-    if (
+    if (!c.manual && (
       ![1, 2].includes(c.required) ||
       !Number.isInteger(c.score) ||
       c.score < 70 ||
@@ -779,16 +817,21 @@ async function publish(db, run, io, state, usage) {
       c.required !== (c.score >= 85 ? 2 : 1) ||
       c.country !== state.target_country ||
       !c.proof?.length
-    )
+    ))
       continue;
     let contacts = [];
     try {
-      contacts = await io.contacts(c, usage);
+      if (!c.manual) contacts = await io.contacts(c, usage);
     } catch {
       state.warnings.push('Apollo sorgusu tamamlanamadı.');
     }
-    if (contacts.length < c.required) {
+    if (!c.manual && contacts.length < c.required) {
       if (assessment) Object.assign(assessment,{status:'İzleme',reason:'Doğrulanmış karar alıcı eksik'});
+      const pending=manual.find(m=>m.domain===c.domain);
+      if (pending) {
+        pending.risk='Doğrulanmış karar alıcı eksik';
+        pending.timing=pending.date+' · '+pending.risk;
+      }
       state.watch.push({
         company: c.company,
         score: c.opportunity ?? c.score,
@@ -832,7 +875,7 @@ async function publish(db, run, io, state, usage) {
         timing_reason: c.timing,
         confidence: c.confidence,
         verification: JSON.stringify({
-          version,
+          version:c.manual?'travis-manual-v1':version,
           score: c.score,
           opportunity:c.opportunity,
           intent:c.intent,
@@ -851,14 +894,21 @@ async function publish(db, run, io, state, usage) {
       },
     });
     await db('travis_evidence', { method: 'POST', body: c.proof.map((p) => ({ ...p, lead_id: id })) });
-    await db('travis_leads?id=eq.' + id, { method: 'PATCH', body: { contacts, contact_status: 'complete' } });
+    if (c.manual) {
+      usage.manualAdded=(usage.manualAdded || 0)+1;
+      outcome(c,'Manuel inceleme · '+c.risk);
+    } else {
+      await db('travis_leads?id=eq.' + id, { method: 'PATCH', body: { contacts, contact_status: 'complete' } });
+    }
+    published.add(c.domain);
     known.add(key(c.company));
     known.add(c.domain);
-    if (assessment) assessment.status='Kart · Onay bekliyor';
+    if (assessment) assessment.status=c.manual?'Kart · Manuel inceleme':'Kart · Onay bekliyor';
     state.added = (state.added || 0) + 1;
     usage.yield_by_source[c.source] = (usage.yield_by_source[c.source] || 0) + 1;
   }
   if (usage.savedUnavailable) state.warnings.push('Kayıtlı Apollo kişilerine erişilemedi.');
+  delete state.pending;
   delete state.candidates;
   state.phase = 4;
 }
@@ -926,7 +976,7 @@ export async function advance(db, run, io) {
     // Resume runs that already paid for the previous version's discovery phase.
     if (phase === 1) await (state.targets ? research : screenSources)(db, run, io, state, usage, reserve);
     if (phase === 2) await review(io, state, usage, reserve);
-    if (phase === 3) await publish(db, run, io, state, usage);
+    if (phase === 3 || (state.phase===4 && state.pending?.length)) await publish(db, run, io, state, usage);
     const next = { ...state };
     delete next.lock;
     await save({

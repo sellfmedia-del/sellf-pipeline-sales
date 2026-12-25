@@ -31,9 +31,22 @@ export function jobEvidence(row,company,body='') {
     const fact=trim((left.length>94?'…'+left.slice(-93):left)+hit[0]+right.slice(0,48),165);
     if (negative.test(before+hit[0]+after)) return {type:'against',fact:trim(before.slice(-110)+hit[0]+after.slice(0,28),165)};
     const clause=left+hit[0]+right;
-    if (/recruit(?:ing|ment)|staffing|job placement|experience (?:at|in|with)|years? of experience|işe alım/iu.test(clause)) continue;
+    if (/recruit(?:ing|ment)|staffing|job placement|experience (?:at|in|with)\b|years? of experience|işe alım/iu.test(clause)) continue;
     if (select.test(clause)) found={type:'select',fact};
-    else if (!found && manage.test(clause)) found={type:'manage',fact};
+    else if (manage.test(clause) && found?.type!=='select') {
+      const experience=/\bexperience\b|deneyim/iu.test(clause);
+      if (!found || !experience) found={type:experience?'experience':'manage',fact};
+    }
   }
   return found;
+}
+
+// Only use a single, matching JobPosting. Never borrow another vacancy's duties.
+export function postingText(row,company,page) {
+  if (typeof page==='string') return page;
+  if (page?.expired) return company+' · Job expired';
+  if (!page?.role) return page?.text || '';
+  const {employer,title,body}=page.role;
+  if (!key(title) || !key(row.title).includes(key(title)) || key(company)!==key(employer)) return '';
+  return trim(employer+' '+title+' '+plain(body).replace(/<[^>]*>/g,' '),20000);
 }

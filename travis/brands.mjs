@@ -77,7 +77,7 @@ export async function verifyBrand(item, io, country, market) {
     pages.push(...await Promise.all(urls.map(url=>inspect(io,url,domain,false,buyer))));
   }
   if (pages.some(p=>excludedBuyer(company,domain,p.text) || vendor.test(p.text)))
-    return {reason:'Özel sektör alıcı markası değil'};
+    return {excluded:true,reason:'Özel sektör alıcı markası değil'};
   if (!pages.some(eligible)) return {reason: !pages.some(p=>p.text) ? 'Resmî sayfalara erişilemedi' :
     pages.some(p=>names(p.text,company)) ? 'Ürün veya satış kanalı doğrulanamadı' : 'Marka adı resmî sayfalarda doğrulanamadı'};
   const originProof=pages.find(p=>p.originProof)?.originProof;

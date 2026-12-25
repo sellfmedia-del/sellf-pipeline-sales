@@ -318,7 +318,8 @@ test('the Vercel CommonJS entry loads ESM modules dynamically and serves an isol
   assert.equal(res.result.discovery.signalFirst,true);
   assert.equal(res.result.discovery.market,3);
   assert.equal(res.result.discovery.sent,2);
-  assert.equal(res.result.total_added,1);
+  assert.equal(res.result.total_added,3);
+  assert.equal(res.result.manual_added,2);
   assert.deepEqual(res.result.watch.map(w=>w.company),['NoraBrook']);
   assert.equal(res.result.matches,1);
   assert.equal(res.result.kurus,907);

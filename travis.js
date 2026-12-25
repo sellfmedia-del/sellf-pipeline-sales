@@ -38,18 +38,22 @@ async function loadTravis() {
 }
 
 function render() {
+  const evidenceIds=new Set(view.evidence.map(e=>e.lead_id));
+  const readyManual=new Set(view.research.filter(r=>manualInfo(r) && evidenceIds.has(r.lead_id)).map(r=>r.lead_id));
+  const visible=view.leads.filter(l=>l.review_status!=='rejected' &&
+    (readyManual.has(l.id) || !(l.source_run_id && l.contact_status==='incomplete' && !l.contacts?.length)));
   const sidebar = $('travis-spaces'); sidebar.replaceChildren();
   view.spaces.forEach(space => {
     const row = make('button', 'sidebar-space' + (space.id === view.activeSpace ? ' active' : ''));
     row.type = 'button';
     row.style.width = 'calc(100% - 8px)';
     const dot = make('span', 'sp-dot'); dot.style.background = space.color || '#378ADD';
-    row.append(dot, make('span', 'sp-name', space.name), make('span', 'sp-count', String(view.leads.filter(l => l.space_id === space.id && l.review_status !== 'rejected').length)));
+    row.append(dot, make('span', 'sp-name', space.name), make('span', 'sp-count', String(visible.filter(l => l.space_id === space.id).length)));
     row.onclick = () => { view.activeSpace = space.id; render(); };
     sidebar.append(row);
   });
   $('travis-title').textContent = view.spaces.find(s => s.id === view.activeSpace)?.name || 'Intent Motoru';
-  const leads = view.leads.filter(l => l.space_id === view.activeSpace && l.review_status !== 'rejected' && !(l.source_run_id && l.contact_status==='incomplete' && !l.contacts?.length));
+  const leads = visible.filter(l => l.space_id === view.activeSpace);
   const rejectedCount = view.leads.filter(l => l.space_id === view.activeSpace && l.review_status === 'rejected').length;
   $('travis-rejected').hidden = rejectedCount === 0;
   $('travis-rejected').textContent = `Reddedilenler (${rejectedCount})`;
@@ -82,8 +86,11 @@ function render() {
       names.append(make('div', 'card-name', lead.name || lead.company), make('div', 'card-company', lead.company));
       top.append(names, make('div', 'card-avatar', (lead.company || '?').slice(0, 1).toUpperCase()));
       card.append(top, make('div', 'card-date', lead.country || ''));
-      if (lead.review_status === 'pending') card.append(make('div', 'card-value', 'Onay bekliyor' + (lead.contact_status === 'incomplete' ? ' · Kontak eksik' : '')));
+      if (lead.review_status === 'pending' && readyManual.has(lead.id)) card.append(make('div','card-value','Manuel inceleme · Onay bekliyor'));
+      else if (lead.review_status === 'pending') card.append(make('div', 'card-value', 'Onay bekliyor' + (lead.contact_status === 'incomplete' ? ' · Kontak eksik' : '')));
       const info = view.research.find(r => r.lead_id === lead.id);
+      const manual=manualInfo(info);
+      if (manual && Number.isInteger(manual.intent)) card.append(make('div','intent-score','Fırsat '+manual.opportunity+' · Niyet '+manual.intent));
       const score = metadata(info)?.score;
       if (score) card.append(make('div','intent-score',score+' / 100'));
       if (info?.timing_reason) card.append(make('div', 'card-value', info.timing_reason.slice(0, 95)));
@@ -219,6 +226,13 @@ function openLead(id) {
   head.append(make('div', 'modal-icon', (lead.company || '?').slice(0, 1).toUpperCase()), labels, close);
   const body = make('div', 'travis-detail');
   const left = make('div', ''), right = make('div', '');
+  const manual=manualInfo(info);
+  if (manual) {
+    section(left,lead.review_status==='approved'?'Manuel onaylandı':'Manuel inceleme',
+      'Otomatik doğrulama tamamlanmadı. '+(manual.risk || ''));
+    section(left,'Kontrol edilecek alan adı',lead.domain);
+    if (Number.isInteger(manual.intent)) section(left,'Puanlar','Ticari fırsat '+manual.opportunity+'/100 · Hizmet alım niyeti '+manual.intent+'/100');
+  }
   section(left, 'Geliştirme · Erken sinyal', info?.signal_summary);
   section(left, 'Neden Sellf?', info?.fit_reason);
   section(left, 'Neden şimdi?', info?.timing_reason);
@@ -238,7 +252,7 @@ function openLead(id) {
     section(left,'Karşı görüş',details.risk);
     section(left,'İlk temas · '+details.role,details.approach);
   }
-  const sources = make('section', 'travis-section'); sources.append(make('h3', '', 'Doğrulanan kaynaklar'));
+  const sources = make('section', 'travis-section'); sources.append(make('h3', '', manual?'İncelenecek kaynaklar':'Doğrulanan kaynaklar'));
   view.evidence.filter(e => e.lead_id === id).forEach(e => {
     try {
       const url = new URL(e.url);
@@ -268,7 +282,7 @@ function openLead(id) {
   if (lead.review_status === 'pending') {
     const review = make('section', 'travis-section');
     review.append(make('h3', '', 'Intent değerlendirmesi'));
-    const hint = make('p', '', lead.contact_status === 'incomplete' ?
+    const hint = make('p', '', manual?'Onaylamadan önce marka, alan adı, hedef pazar ve hizmet ihtiyacını kontrol edin. Onay tek başına Apollo kredisi kullanmaz.':lead.contact_status === 'incomplete' ?
       'İki uygun ve doğrulanmış karar alıcı henüz tamamlanmadı. Güçlü intent için alternatif iletişim kanalı gösterilir.' :
       'Kaynakları ve gerekçeyi inceleyip karar verin.');
     const approve = make('button', 'btn btn-primary', 'Onayla'); approve.type = 'button';
@@ -386,6 +400,12 @@ $('travis-run').onclick = async () => {
   }
 };
 
+function manualInfo(info) {
+  try {
+    const value=JSON.parse(info?.verification||'null');
+    return value?.version==='travis-manual-v1'?value:null;
+  } catch { return null; }
+}
 function metadata(info) {
   try {
     const value=JSON.parse(info?.verification||'null');
@@ -406,7 +426,7 @@ function showReport(r) {
   state(demo?'Örnek sonuç · Harcama yok':'Araştırma tamamlandı');
   $('budget').textContent='Ayrılan '+money(r.kurus)+' / 10 TL';
   const inspected=(r.audits||[]).reduce((n,a)=>n+a.pages,0);
-  $('run-result').textContent=(inspected?inspected+' site sayfası · ':'')+r.source_count+(r.signalTrail?' eşleşen tarihli kaynak · ':Number.isInteger(r.researched)?' tarihli kaynak · ':' kaynak · ')+r.total_added+' yeni kart · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
+  $('run-result').textContent=(inspected?inspected+' site sayfası · ':'')+r.source_count+(r.signalTrail?' eşleşen tarihli kaynak · ':Number.isInteger(r.researched)?' tarihli kaynak · ':' kaynak · ')+r.total_added+' yeni kart'+(r.manual_added?' ('+r.manual_added+' manuel inceleme)':'')+' · '+r.watch.length+' izleme · '+r.matches+' Apollo sorgusu';
   const box=$('run-lines'); box.replaceChildren();
   const line=s=>box.append(make('p','',s));
   line('Tutarlar kur payı dahil üst sınırdır. Apollo paket kredileri ayrıdır.');
@@ -445,18 +465,19 @@ function showReport(r) {
   }
   if (r.signalTrail?.length) {
     const trail=make('details','');
-    const duty={select:'Dış ajans seçimi',manage:'Ajans yönetimi',against:'Dış hizmete karşı ifade',closed:'Kapalı ilan'};
+    const duty={experience:'Ajans yönetimi deneyimi',select:'Dış ajans seçimi',manage:'Ajans yönetimi',against:'Dış hizmete karşı ifade',closed:'Kapalı ilan'};
     trail.append(make('summary','',r.signalTrail.length+' tarihli sinyal ve eleme nedenleri'));
     for (const row of r.signalTrail) {
       trail.append(make('p','',row.date+' · '+row.title));
       sourceLink(trail,row);
       if (row.job) trail.append(make('p','',duty[row.job.type]+' · '+row.job.fact));
+      if (row.jobRead===false && !row.job) trail.append(make('p','','İlanın ayrıntıları doğrulanamadı. Yalnızca arama özeti mevcut.'));
       if (!row.buyers.length) trail.append(make('p','',row.scanned?'Model aday seçmedi':'Metin sınırı nedeniyle modele iletilmedi'));
       for (const name of row.buyers) {
         const verdict=r.commercial?.find(c=>c.company===name);
         const decision=r.decisions?.find(d=>d.company===name && d.url===row.url) ||
           r.decisions?.find(d=>d.company===name);
-        const result=verdict?.status || (decision?decision.stage+' · '+decision.reason:'Ön aday');
+        const result=r.decisions?.some(d=>d.company===name && d.reason?.startsWith('Manuel inceleme'))?'Kart · Manuel inceleme':verdict?.status || (decision?decision.stage+' · '+decision.reason:'Ön aday');
         trail.append(make('p','',name+' · '+result));
       }
     }
@@ -475,7 +496,7 @@ function showReport(r) {
     const detail=make('details','');
     detail.open=true;
     detail.append(make('summary','','Ticari değerlendirme · '+r.discovery.sent+' marka Claude’a iletildi · '+r.watch.length+' izleme'));
-    detail.append(make('p','','İzleme için en az 70 fırsat puanı ve doğrulanmış ticari kanıt gerekir. Kart için ayrıca en az 70 hizmet alım niyeti puanı, açık talep, kalite ve karar alıcı kontrolü gerekir.'));
+    detail.append(make('p','','İzleme için en az 70 fırsat puanı ve doğrulanmış ticari kanıt gerekir. Nitelikli kart için ayrıca en az 70 hizmet alım niyeti puanı, açık talep, kalite ve karar alıcı kontrolü gerekir. Manuel inceleme kartları bu koşulların tümünü karşılamaz.'));
     const origins=r.commercial.filter(c=>c.originProof);
     if (origins.length) detail.append(make('p','',origins.length+' markanın ABD kuruluş veya merkez bilgisi doğrulandı.'));
     const rank=c=>c.status.startsWith('Kart')?2:c.status==='İzleme'?1:0;

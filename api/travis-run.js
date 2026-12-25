@@ -312,9 +312,9 @@ export function brandPage(html,url,domain) {
   const role=job && (!job.validThrough || Date.parse(job.validThrough)>=Date.now()) ?
     {employer:clean(job.hiringOrganization?.name,100),title:clean(job.title,120),body:clean(job.description,16000)} : null;
   const date = jobs.length ? (role && job.datePosted) : meta || (entries.length===1 ? entries[0].datePublished : '');
-  return {url:url.href,links:[...links],profileLinks:[...profileLinks],role,date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
+  return {jobCount:jobs.length,expired:!!job && !!job.validThrough && Date.parse(job.validThrough)<Date.now(),url:url.href,links:[...links],profileLinks:[...profileLinks],role,date:typeof date==='string' && /^\d{4}-\d\d-\d\d(?:T| |$)/.test(date)?date:null};
 }
-async function pageText(raw, max = 5600, domain, audit = false, directory = false, identity = false, profile = false) {
+async function pageText(raw, max = 5600, domain, audit = false, directory = false, identity = false, profile = false, jobPage = false) {
   let url = await publicUrl(raw);
   let response;
   for (let hop = 0; hop < 3; hop++) {
@@ -352,6 +352,12 @@ async function pageText(raw, max = 5600, domain, audit = false, directory = fals
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&(?:nbsp|amp|quot|lt|gt);/g, ' ')
     .replace(/\s+/g, ' ').trim()}`.slice(0, max);
+  if (jobPage) {
+    const data=brandPage(html,url,url.hostname);
+    if (data.jobCount) return {role:data.role,expired:data.expired};
+    const title=clean(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1],180);
+    return {text:title+' '+text};
+  }
   if (profile) return {url:url.href,title:clean(html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1],180),
     content:clean(html.replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' '),14000)};
   if (!domain) return text;
@@ -409,7 +415,7 @@ async function tavily(query, usage, index, days = 21, basic = false) {
   usage.tavily_credits++;
   const body = await response.json();
   return (body.results || []).map(r => ({ url: r.url, title: clamp(r.title, 160),
-    snippet: clamp(r.content, 750), search_date: r.published_date || null }));
+    snippet: clamp(r.content, basic && days ? 1800 : 750), search_date: r.published_date || null }));
 }
 export async function tavilyFailure(response) {
   const raw = await response.text().catch(() => '');
@@ -483,7 +489,7 @@ export async function startStagedRun(query, jwt, userId, spaceId, countryCode, n
     return { conflict: true };
   if (!run) {
     const created = await query('travis_runs', jwt, { method: 'POST', body: { user_id: userId,
-      status: 'running', strategy: { target_country: countryCode, space_id: spaceId, phase: 0, version, signalFirst: true } } });
+      status: 'running', strategy: { target_country: countryCode, space_id: spaceId, phase: 0, version, signalFirst: true, manualReview: true } } });
     run = created[0];
   }
   return { run };
@@ -520,6 +526,7 @@ const adapters = {
   seedSearch:queries=>travisSearchPair(queries),
   detail:queries=>travisSearchPair(queries),
   page: pageText,
+  jobPage:url=>pageText(url,20000,undefined,false,false,false,false,true),
   inspect: (url,domain,audit,identity)=>pageText(url,4200,domain,audit,false,identity),
   feeds: country => countries[country]({}).feeds(),
   search: async (query, kind) => (await tavily(query, {tavily_credits:0}, kind==='news'?2:0, 30))

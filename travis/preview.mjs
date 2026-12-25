@@ -9,13 +9,13 @@ import { siteSnapshot } from './site-audit.mjs';
 export function sampleDirectory(buyers) {
   return {entries:buyers.map(({company,domain})=>({company,domain,kind:'Shopify',url:'https://stores.example/'+domain}))};
 }
-export async function simulate(country, modify = (_io, _tables) => {}, signalFirst=false) {
+export async function simulate(country, modify = (_io, _tables) => {}, signalFirst=false, manualReview=false) {
   const run = {
     id: 'demo',
     user_id: 'demo',
     status: 'running',
     started_at: new Date().toISOString(),
-    strategy: { version, signalFirst, phase: 0, target_country: country, space_id: 'sample' },
+    strategy: { version, signalFirst, manualReview, phase: 0, target_country: country, space_id: 'sample' },
     usage: {},
   };
   const tables = {
@@ -249,7 +249,7 @@ export async function preview(req, res) {
           new Response('<Cube time="'+date+'"><Cube currency="USD" rate="1.10"/><Cube currency="TRY" rate="55"/></Cube>') :
           new Response('',{status:503})});
       }
-    },true));
+    },true,true));
   const [html, css, js] = await Promise.all([
     readFile(join(process.cwd(), 'travis.html'), 'utf8'),
     readFile(join(process.cwd(), 'travis.css'), 'utf8'),
