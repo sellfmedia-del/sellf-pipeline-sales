@@ -83,7 +83,19 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
 .topbar{height:52px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 20px;gap:12px;flex-shrink:0}
 .topbar-title{font-size:15px;font-weight:600;color:var(--text)}
 .topbar-badge{font-size:11px;color:var(--text3);background:var(--surface2);border-radius:99px;padding:2px 8px}
-.topbar-actions{margin-left:auto;display:flex;gap:8px}
+.topbar-actions{margin-left:auto;display:flex;gap:8px;align-items:center}
+.space-search{display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--border2);border-radius:var(--radius-sm);padding:0 9px;min-width:130px;width:230px;max-width:100%;height:32px;color:var(--text3)}
+.space-search:focus-within{border-color:var(--blue);outline:2px solid var(--blue-bg)}
+.space-search svg{flex-shrink:0}
+.space-search input{min-width:0;flex:1;width:100%;border:0;background:transparent;color:var(--text);font:inherit;font-size:12px;outline:none}
+.space-search input::-webkit-search-cancel-button{display:none}
+.space-search input::placeholder{color:var(--text3)}
+.space-search-clear{border:0;background:none;color:var(--text2);font-size:18px;line-height:1;padding:0 2px;cursor:pointer}
+.space-search-clear[hidden]{display:none}
+.space-search-clear:focus-visible{outline:2px solid var(--blue);border-radius:3px}
+.space-search-empty{margin:0 20px;padding:10px 0 0;color:var(--text2);font-size:12px}
+@media(max-width:1040px){.topbar{height:auto;min-height:52px;flex-wrap:wrap;padding:10px 16px;gap:8px}.topbar-actions{flex-wrap:wrap;justify-content:flex-end}.space-search{flex:1;min-width:130px}}
+@media(max-width:720px){.topbar-actions{margin-left:0;width:100%;justify-content:flex-start}.space-search{flex:1 0 100%;width:100%;min-width:0}.topbar-title{overflow-wrap:anywhere}}
 .btn{font-size:12px;padding:6px 13px;border-radius:var(--radius-sm);border:1px solid var(--border2);cursor:pointer;background:transparent;color:var(--text2);font-weight:500;white-space:nowrap}
 .btn:hover{background:var(--surface2)}
 .btn-primary{background:var(--text);color:#fff;border-color:var(--text)}
@@ -261,14 +273,20 @@ body{font-family:'DM Sans',system-ui,sans-serif;background:var(--bg);color:var(-
     <div class="main">
       <div class="topbar">
         <span class="topbar-title" id="topbar-title">—</span>
-        <span class="topbar-badge" id="topbar-badge"></span>
+        <span class="topbar-badge" id="topbar-badge" aria-live="polite"></span>
         <span class="topbar-badge" id="pipeline-read-only-label">Salt okunur</span>
         <div class="topbar-actions">
+          <div class="space-search" role="search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m16 16 5 5"></path></svg>
+            <input id="space-search" type="search" placeholder="Bu space içinde ara…" aria-label="Bu space içinde ara" autocomplete="off" disabled oninput="renderBoard()" onkeydown="if(event.key==='Escape'){event.preventDefault();clearSpaceSearch()}">
+            <button id="space-search-clear" class="space-search-clear" type="button" aria-label="Aramayı temizle" title="Aramayı temizle" hidden onclick="clearSpaceSearch()">×</button>
+          </div>
           <button class="btn" data-pipeline-edit onclick="manageColumns()">Sütunları düzenle</button>
           <button class="btn btn-primary" data-pipeline-edit onclick="openAddLead()">+ Lead ekle</button>
           <button class="btn" onclick="handleLogout()" style="color: var(--red); border-color: var(--red);">Çıkış</button>
         </div>
       </div>
+      <div id="space-search-empty" class="space-search-empty" hidden>Aramanızla eşleşen lead bulunamadı.</div>
       <div class="board-scroll">
         <div class="board" id="board"></div>
       </div>
@@ -360,6 +378,7 @@ function showAuth() {
   document.getElementById('crm-view').style.display = 'none';
   document.getElementById('crm-view').setAttribute('data-pipeline-read-only', '');
   pipelineReadOnly = true;
+  resetSpaceSearch();
 }
 
 async function showCRM() {
@@ -416,6 +435,7 @@ let openLeadId = null;
 let dragId = null;
 let confirmCb = null;
 let pipelineReadOnly = true;
+let searchSpaceId = null;
 
 // --- SUPABASE VERİ KAYDETME ---
 async function save(){
@@ -519,6 +539,47 @@ function getSpace(){return db.spaces[activeSpaceId];}
 function getCols(){return db.columns[activeSpaceId]||[];}
 function getLeads(){return db.leads[activeSpaceId]||[];}
 
+// Search only the current space's already-authorized records; never change saved data.
+function normalizeSearchText(value){
+  return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/ı/g,'i');
+}
+function searchTokens(query){
+  return normalizeSearchText(query).trim().split(/\s+/).filter(Boolean);
+}
+function matchesSpaceSearch(lead, colTitle, tokens){
+  if(!tokens.length)return true;
+  const contacts=Array.isArray(lead.contacts)?lead.contacts:[];
+  const timeline=Array.isArray(lead.timeline)?lead.timeline:[];
+  const fields=[lead.name,lead.company,lead.notes,lead.value,colTitle,
+    ...contacts.flatMap(c=>[c?.name,c?.role,c?.email]),
+    ...timeline.flatMap(t=>[t?.type,t?.date,t?.note])];
+  const haystack=fields.map(normalizeSearchText).join(' ');
+  return tokens.every(token=>haystack.includes(token));
+}
+function resetSpaceSearch(){
+  searchSpaceId=null;
+  document.getElementById('space-search').value='';
+  document.getElementById('space-search').disabled=true;
+  document.getElementById('space-search-clear').hidden=true;
+  document.getElementById('space-search-empty').hidden=true;
+}
+function clearSpaceSearch(){
+  const input=document.getElementById('space-search');
+  input.value='';
+  renderBoard();
+  input.focus();
+}
+function activeSearchTokens(){
+  const input=document.getElementById('space-search');
+  if(searchSpaceId!==activeSpaceId){
+    input.value='';
+    searchSpaceId=activeSpaceId;
+  }
+  input.disabled=!getSpace();
+  document.getElementById('space-search-clear').hidden=!input.value;
+  return searchTokens(input.value);
+}
+
 // ── SIDEBAR ──
 function renderSidebar(){
   const list=document.getElementById('space-list');
@@ -568,7 +629,6 @@ function submitSpaceForm(){
 function renderTopbar(){
   const sp=getSpace();
   document.getElementById('topbar-title').textContent=sp?sp.name:'—';
-  document.getElementById('topbar-badge').textContent=getLeads().length+' lead';
 }
 
 // ── BOARD ──
@@ -576,7 +636,12 @@ function renderBoard(){
   const board=document.getElementById('board');
   board.innerHTML='';
   const cols=getCols();
-  const leads=getLeads();
+  const allLeads=getLeads();
+  const tokens=activeSearchTokens();
+  const colTitles=new Map(cols.map(col=>[col.id,col.title]));
+  const leads=tokens.length?allLeads.filter(lead=>matchesSpaceSearch(lead,colTitles.get(lead.colId),tokens)):allLeads;
+  document.getElementById('topbar-badge').textContent=tokens.length?leads.length+' / '+allLeads.length+' lead':allLeads.length+' lead';
+  document.getElementById('space-search-empty').hidden=!tokens.length||leads.length>0;
   cols.forEach(col=>{
     const colLeads=leads.filter(l=>l.colId===col.id);
     const el=document.createElement('div');
@@ -789,11 +854,11 @@ function submitContact(){
   if(!name)return;
   const lead=getLeads().find(l=>l.id===openLeadId);
   lead.contacts.push({name,role:document.getElementById('cf-role').value.trim(),email:document.getElementById('cf-email').value.trim(),initials:initials(name)});
-  save();renderModal();
+  save();if(activeSearchTokens().length)renderBoard();renderModal();
 }
 function deleteContact(idx){
   const lead=getLeads().find(l=>l.id===openLeadId);
-  lead.contacts.splice(idx,1);save();renderModal();
+  lead.contacts.splice(idx,1);save();if(activeSearchTokens().length)renderBoard();renderModal();
 }
 
 // interactions
